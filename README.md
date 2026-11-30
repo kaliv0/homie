@@ -62,6 +62,12 @@ Deletes all items from the `homie.db` store
 
 ---
 
+## Demo
+
+https://github.com/user-attachments/assets/2852148e-135b-4e41-8c6e-5c52daa0c3a8
+
+---
+
 ## External configuration
 
 ```shell

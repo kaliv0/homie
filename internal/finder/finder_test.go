@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kaliv0/homie/internal/storage"
@@ -100,8 +101,12 @@ func TestHandleLoadChannel(t *testing.T) {
 			s := &session{history: make([]storage.ClipboardItem, tt.initLen)}
 
 			// close + Wait -> loader drains queued signals before we assert
-			var wg sync.WaitGroup
-			loadMore := handleLoadChannel(s, reader, tt.offset, tt.limit, tt.total, &wg)
+			var (
+				wg     sync.WaitGroup
+				loaded atomic.Int64
+			)
+			loaded.Store(int64(tt.initLen))
+			loadMore := handleLoadChannel(s, reader, tt.offset, tt.limit, tt.total, &wg, &loaded)
 			for range tt.signals {
 				loadMore <- struct{}{}
 			}
@@ -113,6 +118,9 @@ func TestHandleLoadChannel(t *testing.T) {
 			}
 			if len(s.history) != tt.wantLen {
 				t.Fatalf("history len = %d, want %d", len(s.history), tt.wantLen)
+			}
+			if got := loaded.Load(); got != int64(tt.wantLen) {
+				t.Errorf("loaded atomic = %d, want %d", got, tt.wantLen)
 			}
 			if tt.wantTexts != nil {
 				var got []string

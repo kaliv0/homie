@@ -4,8 +4,9 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 
-	"github.com/ktr0731/go-fuzzyfinder"
+	"github.com/kaliv0/go-fzfx"
 
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
@@ -17,6 +18,16 @@ type HistoryReader interface {
 	Count() (int, error)
 }
 
+// ListOptions configures history listing and the fuzzy finder UI.
+type ListOptions struct {
+	Limit               int
+	MinSearchMatches    int
+	PromptPosition      string
+	PreviewWidthPercent int
+	ExactMatchOnly      bool
+	PreviewMaxLines     int
+}
+
 const prompt = "D'OH >> "
 
 type session struct {
@@ -26,9 +37,9 @@ type session struct {
 
 // ListHistory loads clipboard history and presents a fuzzy finder.
 // Caller owns db open/close. ListHistory stops pagination before return -> safe to Close after.
-func ListHistory(db HistoryReader, limit int) (string, error) {
+func ListHistory(db HistoryReader, opts ListOptions) (string, error) {
 	offset := 0
-	history, err := db.Read(offset, limit)
+	history, err := db.Read(offset, opts.Limit)
 	if err != nil {
 		return "", err
 	}
@@ -38,6 +49,8 @@ func ListHistory(db HistoryReader, limit int) (string, error) {
 	}
 
 	s := &session{history: history}
+	var loaded atomic.Int64
+	loaded.Store(int64(len(history)))
 
 	// stop the pagination goroutine before the caller closes db so an in-flight db.Read()
 	// isn't interrupted by a closed connection.
@@ -45,7 +58,7 @@ func ListHistory(db HistoryReader, limit int) (string, error) {
 		wg   sync.WaitGroup
 		once sync.Once
 	)
-	loadMore := handleLoadChannel(s, db, offset, limit, total, &wg)
+	loadMore := handleLoadChannel(s, db, offset, opts.Limit, total, &wg, &loaded)
 	stop := func() {
 		once.Do(func() {
 			close(loadMore)
@@ -54,7 +67,7 @@ func ListHistory(db HistoryReader, limit int) (string, error) {
 	}
 	defer stop()
 
-	idxs, err := findItemIdxs(s, loadMore)
+	idxs, err := findItemIdxs(s, loadMore, &loaded, total, opts)
 	if err != nil {
 		return "", err
 	}
@@ -72,8 +85,8 @@ func ListHistory(db HistoryReader, limit int) (string, error) {
 }
 
 func handleLoadChannel(s *session, db HistoryReader,
-	offset, limit, total int, wg *sync.WaitGroup) chan struct{} {
-	// signal more items needed -> triggered from fuzzyfinder.WithPreviewWindow
+	offset, limit, total int, wg *sync.WaitGroup, loaded *atomic.Int64) chan struct{} {
+	// signal more items needed -> triggered from fuzzyfinder.WithOnFilter
 	loadMore := make(chan struct{}, 1)
 	wg.Go(func() {
 		loadedOffset := offset
@@ -92,6 +105,7 @@ func handleLoadChannel(s *session, db HistoryReader,
 			if len(page) > 0 {
 				s.mu.Lock()
 				s.history = append(s.history, page...)
+				loaded.Store(int64(len(s.history)))
 				s.mu.Unlock()
 			}
 		}
@@ -99,31 +113,45 @@ func handleLoadChannel(s *session, db HistoryReader,
 	return loadMore
 }
 
-func findItemIdxs(s *session, loadMore chan struct{}) ([]int, error) {
+func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, total int, opts ListOptions) ([]int, error) {
+	findOpts := []fuzzyfinder.Option{
+		fuzzyfinder.WithPreviewWindow(func(i, width, height int) string {
+			if i == -1 {
+				return ""
+			}
+			// WithHotReloadLock covers itemFunc only -> preview must RLock itself
+			s.mu.RLock()
+			defer s.mu.RUnlock()
+			return truncateLines(s.history[i].ClipText, opts.PreviewMaxLines)
+		}),
+		// reloads passed history slice automatically when items appended
+		fuzzyfinder.WithHotReloadLock(s.mu.RLocker()),
+		fuzzyfinder.WithPromptString(prompt),
+		fuzzyfinder.WithPreviewWidthPercent(opts.PreviewWidthPercent),
+		fuzzyfinder.WithOnFilter(func(query string, matchCount int) {
+			if shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total) {
+				signalLoad(loadMore)
+			}
+		}),
+	}
+
+	switch opts.PromptPosition {
+	case "top":
+		findOpts = append(findOpts, fuzzyfinder.WithPromptPosition(fuzzyfinder.PromptPositionTop))
+	default:
+		findOpts = append(findOpts, fuzzyfinder.WithPromptPosition(fuzzyfinder.PromptPositionBottom))
+	}
+	if opts.ExactMatchOnly {
+		findOpts = append(findOpts, fuzzyfinder.WithMatchStrategy(fuzzyfinder.MatchExact))
+	}
+
 	idxs, err := fuzzyfinder.FindMulti(
 		&s.history,
 		// itemFunc -> returns items in main history list
 		func(i int) string {
 			return s.history[i].ClipText
 		},
-		// opts for fuzzy-finder window
-		fuzzyfinder.WithPreviewWindow(func(i, width, height int) string {
-			if i == -1 {
-				// no item found while searching
-				select {
-				case loadMore <- struct{}{}:
-				default:
-				}
-				return ""
-			}
-			// WithHotReloadLock covers itemFunc only -> preview must RLock itself
-			s.mu.RLock()
-			defer s.mu.RUnlock()
-			return s.history[i].ClipText
-		}),
-		// reloads passed history slice automatically when items appended
-		fuzzyfinder.WithHotReloadLock(s.mu.RLocker()),
-		fuzzyfinder.WithPromptString(prompt),
+		findOpts...,
 	)
 	if err != nil && !errors.Is(err, fuzzyfinder.ErrAbort) {
 		return nil, err

@@ -15,13 +15,18 @@ import (
 
 // ~/.homierc keys
 const (
-	Verbose   = "verbose"
-	LogFile   = "log_file"
-	PIDFile   = "pid_file"
-	Limit     = "limit"
-	TTL       = "ttl"
-	Keep      = "keep"
-	Threshold = "threshold"
+	Verbose             = "verbose"
+	LogFile             = "log_file"
+	PIDFile             = "pid_file"
+	Limit               = "limit"
+	TTL                 = "ttl"
+	Keep                = "keep"
+	Threshold           = "threshold"
+	MinSearchMatches    = "min_search_matches"
+	PromptPosition      = "prompt_position"
+	PreviewWidthPercent = "preview_width_percent"
+	ExactMatchOnly      = "exact_match_only"
+	PreviewMaxLines     = "preview_max_lines"
 )
 
 const (
@@ -68,6 +73,11 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault(Limit, DefaultLimit)
 	v.SetDefault(Keep, DefaultKeep)
 	v.SetDefault(Threshold, DefaultThreshold)
+	v.SetDefault(MinSearchMatches, DefaultMinSearchMatches)
+	v.SetDefault(PromptPosition, DefaultPromptPosition)
+	v.SetDefault(PreviewWidthPercent, DefaultPreviewWidthPercent)
+	v.SetDefault(ExactMatchOnly, DefaultExactMatchOnly)
+	v.SetDefault(PreviewMaxLines, DefaultPreviewMaxLines)
 }
 
 var (

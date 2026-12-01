@@ -2,36 +2,41 @@ GOLANGCI_VERSION ?= v2.13.2
 
 .PHONY: help mod-verify vet lint staticcheck build test test-race all
 
+# Private go-fzfx period: ignore local go.work and use committed vendor/.
+GO_VENDOR := GOWORK=off go
+GO_VENDOR_FLAGS := -mod=vendor
+
 help:
 	@echo "Targets:"
-	@echo "  mod-verify   go mod verify"
-	@echo "  vet          go vet ./..."
+	@echo "  mod-verify   check vendored go-fzfx (private-module period)"
+	@echo "  vet          go vet -mod=vendor ./..."
 	@echo "  lint         golangci-lint via go run ($(GOLANGCI_VERSION))"
 	@echo "  staticcheck  staticcheck ./..."
-	@echo "  build        go build -v ./..."
-	@echo "  test         go test ./..."
-	@echo "  test-race    go test -race ./..."
+	@echo "  build        go build -mod=vendor -v ./..."
+	@echo "  test         go test -mod=vendor ./..."
+	@echo "  test-race    go test -mod=vendor -race ./..."
 	@echo "  all          mod-verify, lint, build, test-race"
 
 mod-verify:
-	go mod verify
+	test -d vendor/github.com/kaliv0/go-fzfx
 
 vet:
-	go vet ./...
+	$(GO_VENDOR) vet $(GO_VENDOR_FLAGS) ./...
 
 lint:
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION) run ./...
+	# Tool install uses the module network. Analysis uses modules-download-mode: vendor.
+	GOWORK=off go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION) run ./...
 
 staticcheck:
-	go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+	GOWORK=off go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 
 build:
-	go build -v ./...
+	$(GO_VENDOR) build $(GO_VENDOR_FLAGS) -v ./...
 
 test:
-	go test ./...
+	$(GO_VENDOR) test $(GO_VENDOR_FLAGS) ./...
 
 test-race:
-	go test -race ./...
+	$(GO_VENDOR) test $(GO_VENDOR_FLAGS) -race ./...
 
-all: mod-verify lint build test
+all: mod-verify lint build test-race

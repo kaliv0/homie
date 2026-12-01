@@ -6,6 +6,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Local go.work is gitignored. Keep CI on committed vendor/.
+      GOWORK: "off"
 
     steps:
       - uses: actions/checkout@v6
@@ -13,14 +16,16 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: "go.mod"
-      - name: Verify modules
-        run: go mod verify
+      - name: Check vendored go-fzfx
+        # Private module cannot be fetched for go mod verify on CI.
+        run: test -d vendor/github.com/kaliv0/go-fzfx
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
           version: v2.13.2
           args: --timeout=5m
       - name: Build
-        run: go build -v ./...
+        # Committed vendor/ supplies private go-fzfx without network fetch.
+        run: go build -mod=vendor -v ./...
       - name: Test (race)
-        run: go test -race ./...
+        run: go test -mod=vendor -race ./...

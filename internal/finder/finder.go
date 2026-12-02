@@ -28,8 +28,6 @@ type ListOptions struct {
 	ExactMatchOnly      bool
 }
 
-const prompt = "D'OH >> "
-
 type session struct {
 	mu      sync.RWMutex
 	history []storage.ClipboardItem
@@ -126,8 +124,11 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		}),
 		// reloads passed history slice automatically when items appended
 		fzfx.WithHotReloadLock(s.mu.RLocker()),
-		fzfx.WithPromptString(prompt),
+		// configure UX
+		fzfx.WithBorderedLayout(),
 		fzfx.WithPreviewWidthPercent(opts.PreviewWidthPercent),
+		fzfx.WithPreviewMaxLines(opts.PreviewMaxLines),
+
 		fzfx.WithOnFilter(func(query string, matchCount int) {
 			if shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total) {
 				signalLoad(loadMore)

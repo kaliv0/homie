@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/kaliv0/go-fzfx"
+	fuzzyfinder "github.com/kaliv0/go-fzfx"
 
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
@@ -135,12 +135,12 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		}),
 	}
 
-	switch opts.PromptPosition {
-	case "top":
+	if opts.PromptPosition == "top" {
 		findOpts = append(findOpts, fuzzyfinder.WithPromptPosition(fuzzyfinder.PromptPositionTop))
-	default:
+	} else {
 		findOpts = append(findOpts, fuzzyfinder.WithPromptPosition(fuzzyfinder.PromptPositionBottom))
 	}
+
 	if opts.ExactMatchOnly {
 		findOpts = append(findOpts, fuzzyfinder.WithMatchStrategy(fuzzyfinder.MatchExact))
 	}
@@ -157,4 +157,39 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		return nil, err
 	}
 	return idxs, nil
+}
+
+// shouldLoadMore reports whether another DB page should be fetched while searching.
+func shouldLoadMore(query string, matchCount, minMatches, loaded, total int) bool {
+	if query == "" {
+		return false
+	}
+	if minMatches < 1 {
+		minMatches = 1
+	}
+	if matchCount >= minMatches {
+		return false
+	}
+	return loaded < total
+}
+
+// signalLoad coalesces load requests on a buffered channel.
+func signalLoad(loadMore chan<- struct{}) {
+	select {
+	case loadMore <- struct{}{}:
+	default:
+	}
+}
+
+// truncateLines keeps at most max lines. max <= 0 leaves s unchanged.
+// When cut, appends a trailing "..." line.
+func truncateLines(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) <= max {
+		return s
+	}
+	return strings.Join(lines[:max], "\n") + "\n..."
 }

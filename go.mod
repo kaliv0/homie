@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/jmoiron/sqlx v1.4.0
-	github.com/kaliv0/go-fzfx v0.2.0
+	github.com/kaliv0/go-fzfx v0.3.0
 	github.com/mattn/go-sqlite3 v1.14.47
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0

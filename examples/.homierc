@@ -9,4 +9,4 @@ ttl: 7                               # retention period in days
 #prompt_position: bottom             # prompt/header block: top or bottom
 #preview_width_percent: 50           # preview pane width percent (1-99)
 #exact_match_only: false             # contiguous substring match instead of fuzzy
-#preview_max_lines: 0                # preview line cap; 0 = unlimited
+#preview_max_lines: 0                # preview line cap (0 -> unlimited)

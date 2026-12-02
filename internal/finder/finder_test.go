@@ -134,3 +134,85 @@ func TestHandleLoadChannel(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldLoadMore(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		query      string
+		matchCount int
+		min        int
+		loaded     int
+		total      int
+		want       bool
+	}{
+		{name: "empty query", query: "", matchCount: 0, min: 3, loaded: 20, total: 100, want: false},
+		{name: "enough matches", query: "foo", matchCount: 3, min: 3, loaded: 20, total: 100, want: false},
+		{name: "need more", query: "foo", matchCount: 1, min: 3, loaded: 20, total: 100, want: true},
+		{name: "db exhausted", query: "foo", matchCount: 1, min: 3, loaded: 100, total: 100, want: false},
+		{name: "zero matches", query: "foo", matchCount: 0, min: 1, loaded: 20, total: 100, want: true},
+		{name: "min clamp zero", query: "foo", matchCount: 0, min: 0, loaded: 20, total: 100, want: true},
+		{name: "min clamp negative", query: "foo", matchCount: 0, min: -2, loaded: 20, total: 100, want: true},
+		{name: "loaded past total", query: "foo", matchCount: 0, min: 3, loaded: 120, total: 100, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := shouldLoadMore(tt.query, tt.matchCount, tt.min, tt.loaded, tt.total)
+			if got != tt.want {
+				t.Errorf("shouldLoadMore(...) = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSignalLoad(t *testing.T) {
+	t.Parallel()
+
+	ch := make(chan struct{}, 1)
+	signalLoad(ch)
+	signalLoad(ch) // second send must not block
+
+	select {
+	case <-ch:
+	default:
+		t.Fatal("expected one queued signal")
+	}
+	select {
+	case <-ch:
+		t.Fatal("expected coalesced single signal")
+	default:
+	}
+}
+
+func TestTruncateLines(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{name: "max zero unchanged", in: "a\nb\nc", max: 0, want: "a\nb\nc"},
+		{name: "negative max unchanged", in: "a\nb", max: -1, want: "a\nb"},
+		{name: "exact line count", in: "a\nb\nc", max: 3, want: "a\nb\nc"},
+		{name: "under max", in: "a\nb", max: 5, want: "a\nb"},
+		{name: "mid truncate", in: "a\nb\nc\nd", max: 2, want: "a\nb\n..."},
+		{name: "single line keep", in: "only", max: 1, want: "only"},
+		{name: "single line cut multi", in: "a\nb", max: 1, want: "a\n..."},
+		{name: "empty string", in: "", max: 1, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := truncateLines(tt.in, tt.max)
+			if got != tt.want {
+				t.Errorf("truncateLines(%q, %d) = %q, want %q", tt.in, tt.max, got, tt.want)
+			}
+		})
+	}
+}

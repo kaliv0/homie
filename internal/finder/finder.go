@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	fuzzyfinder "github.com/kaliv0/go-fzfx"
+	fzfx "github.com/kaliv0/go-fzfx"
 
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
@@ -20,12 +20,12 @@ type HistoryReader interface {
 
 // ListOptions configures history listing and the fuzzy finder UI.
 type ListOptions struct {
+	PromptPosition      string
 	Limit               int
 	MinSearchMatches    int
-	PromptPosition      string
 	PreviewWidthPercent int
-	ExactMatchOnly      bool
 	PreviewMaxLines     int
+	ExactMatchOnly      bool
 }
 
 const prompt = "D'OH >> "
@@ -86,7 +86,7 @@ func ListHistory(db HistoryReader, opts ListOptions) (string, error) {
 
 func handleLoadChannel(s *session, db HistoryReader,
 	offset, limit, total int, wg *sync.WaitGroup, loaded *atomic.Int64) chan struct{} {
-	// signal more items needed -> triggered from fuzzyfinder.WithOnFilter
+	// signal more items needed -> triggered from fzfx.WithOnFilter
 	loadMore := make(chan struct{}, 1)
 	wg.Go(func() {
 		loadedOffset := offset
@@ -114,8 +114,8 @@ func handleLoadChannel(s *session, db HistoryReader,
 }
 
 func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, total int, opts ListOptions) ([]int, error) {
-	findOpts := []fuzzyfinder.Option{
-		fuzzyfinder.WithPreviewWindow(func(i, width, height int) string {
+	findOpts := []fzfx.Option{
+		fzfx.WithPreviewWindow(func(i, width, height int) string {
 			if i == -1 {
 				return ""
 			}
@@ -125,10 +125,10 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 			return truncateLines(s.history[i].ClipText, opts.PreviewMaxLines)
 		}),
 		// reloads passed history slice automatically when items appended
-		fuzzyfinder.WithHotReloadLock(s.mu.RLocker()),
-		fuzzyfinder.WithPromptString(prompt),
-		fuzzyfinder.WithPreviewWidthPercent(opts.PreviewWidthPercent),
-		fuzzyfinder.WithOnFilter(func(query string, matchCount int) {
+		fzfx.WithHotReloadLock(s.mu.RLocker()),
+		fzfx.WithPromptString(prompt),
+		fzfx.WithPreviewWidthPercent(opts.PreviewWidthPercent),
+		fzfx.WithOnFilter(func(query string, matchCount int) {
 			if shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total) {
 				signalLoad(loadMore)
 			}
@@ -136,16 +136,16 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 	}
 
 	if opts.PromptPosition == "top" {
-		findOpts = append(findOpts, fuzzyfinder.WithPromptPosition(fuzzyfinder.PromptPositionTop))
+		findOpts = append(findOpts, fzfx.WithPromptPosition(fzfx.PromptPositionTop))
 	} else {
-		findOpts = append(findOpts, fuzzyfinder.WithPromptPosition(fuzzyfinder.PromptPositionBottom))
+		findOpts = append(findOpts, fzfx.WithPromptPosition(fzfx.PromptPositionBottom))
 	}
 
 	if opts.ExactMatchOnly {
-		findOpts = append(findOpts, fuzzyfinder.WithMatchStrategy(fuzzyfinder.MatchExact))
+		findOpts = append(findOpts, fzfx.WithMatchStrategy(fzfx.MatchExact))
 	}
 
-	idxs, err := fuzzyfinder.FindMulti(
+	idxs, err := fzfx.FindMulti(
 		&s.history,
 		// itemFunc -> returns items in main history list
 		func(i int) string {
@@ -153,7 +153,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		},
 		findOpts...,
 	)
-	if err != nil && !errors.Is(err, fuzzyfinder.ErrAbort) {
+	if err != nil && !errors.Is(err, fzfx.ErrAbort) {
 		return nil, err
 	}
 	return idxs, nil

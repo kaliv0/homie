@@ -15,10 +15,9 @@ const (
 	DefaultKeep      = 20
 	DefaultThreshold = 500
 
-	DefaultMinSearchMatches    = 1
 	DefaultPromptPosition      = "bottom"
+	DefaultMinSearchMatches    = 1
 	DefaultPreviewWidthPercent = 50
-	DefaultExactMatchOnly      = false
 	DefaultPreviewMaxLines     = 0
 )
 
@@ -26,16 +25,16 @@ const (
 type Config struct {
 	LogFile             string
 	PIDFile             string
+	PromptPosition      string
 	Limit               int
 	TTL                 int
 	Keep                int
 	Threshold           int
-	Verbose             bool
 	MinSearchMatches    int
-	PromptPosition      string
 	PreviewWidthPercent int
-	ExactMatchOnly      bool
 	PreviewMaxLines     int
+	Verbose             bool
+	ExactMatchOnly      bool
 }
 
 // Parse builds Config from a populated viper instance (after ReadConfig).
@@ -43,16 +42,16 @@ func Parse(v *viper.Viper) *Config {
 	c := &Config{
 		LogFile:             v.GetString(LogFile),
 		PIDFile:             v.GetString(PIDFile),
+		PromptPosition:      v.GetString(PromptPosition),
 		Limit:               v.GetInt(Limit),
 		TTL:                 v.GetInt(TTL),
 		Keep:                v.GetInt(Keep),
 		Threshold:           v.GetInt(Threshold),
-		Verbose:             v.GetBool(Verbose),
 		MinSearchMatches:    v.GetInt(MinSearchMatches),
-		PromptPosition:      v.GetString(PromptPosition),
 		PreviewWidthPercent: v.GetInt(PreviewWidthPercent),
-		ExactMatchOnly:      v.GetBool(ExactMatchOnly),
 		PreviewMaxLines:     v.GetInt(PreviewMaxLines),
+		Verbose:             v.GetBool(Verbose),
+		ExactMatchOnly:      v.GetBool(ExactMatchOnly),
 	}
 	c.normalize()
 	return c
@@ -62,7 +61,7 @@ func (c *Config) normalize() {
 	warn := func(string, ...any) {}
 	if c.Verbose {
 		warn = func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, format, args...)
+			fmt.Fprintf(os.Stderr, "config: "+format, args...)
 		}
 	}
 
@@ -75,24 +74,21 @@ func (c *Config) normalize() {
 		{TTL, &c.TTL, DefaultTTL},
 		{Keep, &c.Keep, DefaultKeep},
 		{Threshold, &c.Threshold, DefaultThreshold},
+		{PreviewMaxLines, &c.PreviewMaxLines, DefaultPreviewMaxLines},
 	} {
 		if *n.val < 0 {
-			warn("config: %s %d is negative, using %d\n", n.name, *n.val, n.def)
+			warn("%s %d is negative, using %d\n", n.name, *n.val, n.def)
 			*n.val = n.def
 		}
 	}
 
 	if c.MinSearchMatches < 1 {
-		warn("config: %s %d is below 1, using %d\n", MinSearchMatches, c.MinSearchMatches, DefaultMinSearchMatches)
+		warn("%s %d is below 1, using %d\n", MinSearchMatches, c.MinSearchMatches, DefaultMinSearchMatches)
 		c.MinSearchMatches = DefaultMinSearchMatches
 	}
 	if c.PreviewWidthPercent < 1 || c.PreviewWidthPercent > 99 {
-		warn("config: %s %d outside 1-99, using %d\n", PreviewWidthPercent, c.PreviewWidthPercent, DefaultPreviewWidthPercent)
+		warn("%s %d outside 1-99, using %d\n", PreviewWidthPercent, c.PreviewWidthPercent, DefaultPreviewWidthPercent)
 		c.PreviewWidthPercent = DefaultPreviewWidthPercent
-	}
-	if c.PreviewMaxLines < 0 {
-		warn("config: %s %d is negative, using %d\n", PreviewMaxLines, c.PreviewMaxLines, DefaultPreviewMaxLines)
-		c.PreviewMaxLines = DefaultPreviewMaxLines
 	}
 
 	pos := strings.ToLower(strings.TrimSpace(c.PromptPosition))
@@ -101,7 +97,7 @@ func (c *Config) normalize() {
 		c.PromptPosition = pos
 	default:
 		if c.PromptPosition != "" {
-			warn("config: %s %q invalid, using %q\n", PromptPosition, c.PromptPosition, DefaultPromptPosition)
+			warn("%s %q invalid, using %q\n", PromptPosition, c.PromptPosition, DefaultPromptPosition)
 		}
 		c.PromptPosition = DefaultPromptPosition
 	}

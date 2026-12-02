@@ -70,12 +70,12 @@ func fetchDisplayHistory(cfg *config.Config) (string, error) {
 	}
 	defer closeDB(db)
 	return finder.ListHistory(db, finder.ListOptions{
+		PromptPosition:      cfg.PromptPosition,
 		Limit:               cfg.Limit,
 		MinSearchMatches:    cfg.MinSearchMatches,
-		PromptPosition:      cfg.PromptPosition,
 		PreviewWidthPercent: cfg.PreviewWidthPercent,
-		ExactMatchOnly:      cfg.ExactMatchOnly,
 		PreviewMaxLines:     cfg.PreviewMaxLines,
+		ExactMatchOnly:      cfg.ExactMatchOnly,
 	})
 }
 

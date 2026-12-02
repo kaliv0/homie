@@ -71,7 +71,7 @@ func defaultFinderConfig() Config {
 		MinSearchMatches:    DefaultMinSearchMatches,
 		PromptPosition:      DefaultPromptPosition,
 		PreviewWidthPercent: DefaultPreviewWidthPercent,
-		ExactMatchOnly:      DefaultExactMatchOnly,
+		ExactMatchOnly:      false,
 		PreviewMaxLines:     DefaultPreviewMaxLines,
 	}
 }
@@ -270,7 +270,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: DefaultExactMatchOnly,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: false,
 				PreviewMaxLines: DefaultPreviewMaxLines,
 			},
 		},

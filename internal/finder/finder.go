@@ -122,6 +122,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 			defer s.mu.RUnlock()
 			return truncateLines(s.history[i].ClipText, opts.PreviewMaxLines)
 		}),
+
 		// reloads passed history slice automatically when items appended
 		fzfx.WithHotReloadLock(s.mu.RLocker()),
 		// configure UX
@@ -131,7 +132,10 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 
 		fzfx.WithOnFilter(func(query string, matchCount int) {
 			if shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total) {
-				signalLoad(loadMore)
+				select {
+				case loadMore <- struct{}{}:
+				default:
+				}
 			}
 		}),
 	}
@@ -162,30 +166,16 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 
 // shouldLoadMore reports whether another DB page should be fetched while searching.
 func shouldLoadMore(query string, matchCount, minMatches, loaded, total int) bool {
-	if query == "" {
-		return false
-	}
-	if minMatches < 1 {
-		minMatches = 1
-	}
-	if matchCount >= minMatches {
+	if query == "" || matchCount >= minMatches {
 		return false
 	}
 	return loaded < total
 }
 
-// signalLoad coalesces load requests on a buffered channel.
-func signalLoad(loadMore chan<- struct{}) {
-	select {
-	case loadMore <- struct{}{}:
-	default:
-	}
-}
-
-// truncateLines keeps at most max lines. max <= 0 leaves s unchanged.
+// truncateLines keeps at most max lines. max == 0 leaves s unchanged.
 // When cut, appends a trailing "..." line.
 func truncateLines(s string, max int) string {
-	if max <= 0 {
+	if max == 0 {
 		return s
 	}
 	lines := strings.Split(s, "\n")

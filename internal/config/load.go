@@ -92,15 +92,13 @@ func (c *Config) normalize() {
 	}
 
 	pos := strings.ToLower(strings.TrimSpace(c.PromptPosition))
-	switch pos {
-	case "top", "bottom":
-		c.PromptPosition = pos
-	default:
+	if pos != "top" && pos != "bottom" {
 		if c.PromptPosition != "" {
 			warn("%s %q invalid, using %q\n", PromptPosition, c.PromptPosition, DefaultPromptPosition)
 		}
-		c.PromptPosition = DefaultPromptPosition
+		pos = DefaultPromptPosition
 	}
+	c.PromptPosition = pos
 
 	c.resolvePaths()
 }

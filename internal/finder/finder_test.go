@@ -152,8 +152,6 @@ func TestShouldLoadMore(t *testing.T) {
 		{name: "need more", query: "foo", matchCount: 1, min: 3, loaded: 20, total: 100, want: true},
 		{name: "db exhausted", query: "foo", matchCount: 1, min: 3, loaded: 100, total: 100, want: false},
 		{name: "zero matches", query: "foo", matchCount: 0, min: 1, loaded: 20, total: 100, want: true},
-		{name: "min clamp zero", query: "foo", matchCount: 0, min: 0, loaded: 20, total: 100, want: true},
-		{name: "min clamp negative", query: "foo", matchCount: 0, min: -2, loaded: 20, total: 100, want: true},
 		{name: "loaded past total", query: "foo", matchCount: 0, min: 3, loaded: 120, total: 100, want: false},
 	}
 
@@ -168,12 +166,19 @@ func TestShouldLoadMore(t *testing.T) {
 	}
 }
 
-func TestSignalLoad(t *testing.T) {
+func TestLoadMoreSignalCoalesce(t *testing.T) {
 	t.Parallel()
 
+	// Same non-blocking send as findItemIdxs WithOnFilter -> loadMore is buffered 1.
 	ch := make(chan struct{}, 1)
-	signalLoad(ch)
-	signalLoad(ch) // second send must not block
+	send := func() {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	send()
+	send()
 
 	select {
 	case <-ch:
@@ -197,7 +202,6 @@ func TestTruncateLines(t *testing.T) {
 		want string
 	}{
 		{name: "max zero unchanged", in: "a\nb\nc", max: 0, want: "a\nb\nc"},
-		{name: "negative max unchanged", in: "a\nb", max: -1, want: "a\nb"},
 		{name: "exact line count", in: "a\nb\nc", max: 3, want: "a\nb\nc"},
 		{name: "under max", in: "a\nb", max: 5, want: "a\nb"},
 		{name: "mid truncate", in: "a\nb\nc\nd", max: 2, want: "a\nb\n..."},

@@ -27,6 +27,7 @@ const (
 	PreviewWidthPercent = "preview_width_percent"
 	ExactMatchOnly      = "exact_match_only"
 	PreviewMaxLines     = "preview_max_lines"
+	PreviewLineWrap     = "preview_line_wrap"
 )
 
 const (
@@ -78,6 +79,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault(PreviewWidthPercent, DefaultPreviewWidthPercent)
 	v.SetDefault(ExactMatchOnly, false)
 	v.SetDefault(PreviewMaxLines, DefaultPreviewMaxLines)
+	v.SetDefault(PreviewLineWrap, false)
 }
 
 var (

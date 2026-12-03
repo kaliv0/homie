@@ -35,6 +35,7 @@ type Config struct {
 	PreviewMaxLines     int
 	Verbose             bool
 	ExactMatchOnly      bool
+	PreviewLineWrap     bool
 }
 
 // Parse builds Config from a populated viper instance (after ReadConfig).
@@ -52,6 +53,7 @@ func Parse(v *viper.Viper) *Config {
 		PreviewMaxLines:     v.GetInt(PreviewMaxLines),
 		Verbose:             v.GetBool(Verbose),
 		ExactMatchOnly:      v.GetBool(ExactMatchOnly),
+		PreviewLineWrap:     v.GetBool(PreviewLineWrap),
 	}
 	c.normalize()
 	return c

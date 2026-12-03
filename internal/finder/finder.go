@@ -26,6 +26,7 @@ type ListOptions struct {
 	PreviewWidthPercent int
 	PreviewMaxLines     int
 	ExactMatchOnly      bool
+	PreviewLineWrap     bool
 }
 
 type session struct {
@@ -148,6 +149,9 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 
 	if opts.ExactMatchOnly {
 		findOpts = append(findOpts, fzfx.WithMatchStrategy(fzfx.MatchExact))
+	}
+	if opts.PreviewLineWrap {
+		findOpts = append(findOpts, fzfx.WithPreviewLineWrap())
 	}
 
 	idxs, err := fzfx.FindMulti(

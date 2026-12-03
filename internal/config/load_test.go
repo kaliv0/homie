@@ -274,7 +274,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: false,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 				PreviewMaxLines: DefaultPreviewMaxLines, PreviewLineWrap: false,
 			},
 		},
@@ -284,7 +284,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: 15, TTL: 7, Limit: 8, Threshold: DefaultThreshold,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 			},
 		},
 		{
@@ -293,7 +293,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: 10, Limit: 99, Threshold: DefaultThreshold,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 			},
 		},
 		{
@@ -302,7 +302,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: DefaultKeep, Limit: 99, Threshold: DefaultThreshold,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 			},
 		},
 		{
@@ -311,7 +311,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: 0, Threshold: 0, Limit: 0,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 			},
 		},
 		{
@@ -320,7 +320,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: 0, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 			},
 		},
 		{
@@ -329,7 +329,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: DefaultKeep, Threshold: 0, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 			},
 		},
 		{
@@ -338,7 +338,7 @@ func TestParse(t *testing.T) {
 			want: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 			},
 		},
 		{
@@ -351,12 +351,23 @@ func TestParse(t *testing.T) {
 			},
 		},
 		{
+			name: "exact match only false",
+			yaml: "exact_match_only: false\n",
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: false,
+				PreviewMaxLines: DefaultPreviewMaxLines,
+			},
+		},
+		{
 			name: "finder clamps from yaml",
 			yaml: "min_search_matches: 0\nprompt_position: SIDE\npreview_width_percent: 0\npreview_max_lines: -2\n",
 			want: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, PreviewMaxLines: DefaultPreviewMaxLines,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				PreviewMaxLines: DefaultPreviewMaxLines,
 			},
 		},
 	}

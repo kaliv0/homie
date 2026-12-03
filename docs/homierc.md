@@ -31,7 +31,7 @@ Related paths (not set in `.homierc`):
   min_search_matches     int     keep loading pages until this many matches (default 1)
   prompt_position        string  prompt/header block: top or bottom (default bottom)
   preview_width_percent  int     preview pane width percent, 1-99 (default 50)
-  exact_match_only       bool    contiguous substring match instead of fuzzy (default false)
+  exact_match_only       bool    contiguous substring match; set false for fuzzy (default true)
   preview_max_lines      int     preview line cap; 0 = unlimited (default 0)
 ```
 

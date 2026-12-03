@@ -76,6 +76,7 @@ func fetchDisplayHistory(cfg *config.Config) (string, error) {
 		PreviewWidthPercent: cfg.PreviewWidthPercent,
 		PreviewMaxLines:     cfg.PreviewMaxLines,
 		ExactMatchOnly:      cfg.ExactMatchOnly,
+		PreviewLineWrap:     cfg.PreviewLineWrap,
 	})
 }
 

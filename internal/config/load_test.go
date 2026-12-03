@@ -59,10 +59,11 @@ func assertFinderNormalized(t *testing.T, got, want Config) {
 		got.PromptPosition != want.PromptPosition ||
 		got.PreviewWidthPercent != want.PreviewWidthPercent ||
 		got.ExactMatchOnly != want.ExactMatchOnly ||
-		got.PreviewMaxLines != want.PreviewMaxLines {
-		t.Fatalf("got min=%d pos=%q width=%d exact=%v maxLines=%d, want min=%d pos=%q width=%d exact=%v maxLines=%d",
-			got.MinSearchMatches, got.PromptPosition, got.PreviewWidthPercent, got.ExactMatchOnly, got.PreviewMaxLines,
-			want.MinSearchMatches, want.PromptPosition, want.PreviewWidthPercent, want.ExactMatchOnly, want.PreviewMaxLines)
+		got.PreviewMaxLines != want.PreviewMaxLines ||
+		got.PreviewLineWrap != want.PreviewLineWrap {
+		t.Fatalf("got min=%d pos=%q width=%d exact=%v maxLines=%d wrap=%v, want min=%d pos=%q width=%d exact=%v maxLines=%d wrap=%v",
+			got.MinSearchMatches, got.PromptPosition, got.PreviewWidthPercent, got.ExactMatchOnly, got.PreviewMaxLines, got.PreviewLineWrap,
+			want.MinSearchMatches, want.PromptPosition, want.PreviewWidthPercent, want.ExactMatchOnly, want.PreviewMaxLines, want.PreviewLineWrap)
 	}
 }
 
@@ -73,6 +74,7 @@ func defaultFinderConfig() Config {
 		PreviewWidthPercent: DefaultPreviewWidthPercent,
 		ExactMatchOnly:      false,
 		PreviewMaxLines:     DefaultPreviewMaxLines,
+		PreviewLineWrap:     false,
 	}
 }
 
@@ -127,6 +129,7 @@ func TestConfig_normalize_finder(t *testing.T) {
 				PreviewWidthPercent: 30,
 				ExactMatchOnly:      true,
 				PreviewMaxLines:     12,
+				PreviewLineWrap:     true,
 			},
 			want: Config{
 				MinSearchMatches:    3,
@@ -134,6 +137,7 @@ func TestConfig_normalize_finder(t *testing.T) {
 				PreviewWidthPercent: 30,
 				ExactMatchOnly:      true,
 				PreviewMaxLines:     12,
+				PreviewLineWrap:     true,
 			},
 		},
 		{
@@ -271,7 +275,7 @@ func TestParse(t *testing.T) {
 				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: false,
-				PreviewMaxLines: DefaultPreviewMaxLines,
+				PreviewMaxLines: DefaultPreviewMaxLines, PreviewLineWrap: false,
 			},
 		},
 		{
@@ -339,11 +343,11 @@ func TestParse(t *testing.T) {
 		},
 		{
 			name: "finder keys",
-			yaml: "min_search_matches: 4\nprompt_position: top\npreview_width_percent: 40\nexact_match_only: true\npreview_max_lines: 8\n",
+			yaml: "min_search_matches: 4\nprompt_position: top\npreview_width_percent: 40\nexact_match_only: true\npreview_max_lines: 8\npreview_line_wrap: true\n",
 			want: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: 4, PromptPosition: "top", PreviewWidthPercent: 40,
-				ExactMatchOnly: true, PreviewMaxLines: 8,
+				ExactMatchOnly: true, PreviewMaxLines: 8, PreviewLineWrap: true,
 			},
 		},
 		{

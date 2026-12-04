@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"runtime"
+	"runtime/debug"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -14,10 +16,21 @@ import (
 
 var cfg *config.Config
 
+// populated by CI
+var version = ""
+
+// Version returns the app version from ldflags, module build info, or "dev".
+func Version() string {
+	var biVersion string
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "(devel)" {
+		biVersion = bi.Main.Version
+	}
+	return cmp.Or(version, biVersion, "dev")
+}
+
 var rootCmd = &cobra.Command{
 	Use:           "homie",
 	Short:         "Terminal-based clipboard manager",
-	Version:       "1.16.2",
 	SilenceErrors: true,
 	SilenceUsage:  true,
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
@@ -45,6 +58,8 @@ func Execute() {
 }
 
 func init() {
+	rootCmd.Version = Version()
+
 	help := rootCmd.HelpFunc()
 	rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		if cmd == rootCmd {

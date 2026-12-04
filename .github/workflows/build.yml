@@ -5,8 +5,10 @@ on:
 
 jobs:
   build:
-    runs-on: [ubuntu-latest, macOS-latest]
-
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macOS-latest]
     steps:
       - uses: actions/checkout@v6
       - name: Setup Go

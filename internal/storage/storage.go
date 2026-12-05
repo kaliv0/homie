@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -30,6 +31,7 @@ type ClipboardItem struct {
 	ClipText  string    `db:"clip_text"`
 	TextHash  string    `db:"text_hash"`
 	TimeStamp time.Time `db:"time_stamp"`
+	Sensitive bool      `db:"sensitive"`
 }
 
 // Repository wraps database access for clipboard items.
@@ -38,10 +40,20 @@ type Repository struct {
 	dbPath string
 }
 
+// sqliteDSN appends go-sqlite3 options. _txlock=immediate makes Begin/Beginx use BEGIN IMMEDIATE.
+func sqliteDSN(dbPath string) string {
+	sep := "?"
+	if strings.Contains(dbPath, "?") {
+		sep = "&"
+	}
+	return dbPath + sep + "_txlock=immediate"
+}
+
 // NewRepository opens the SQLite database at dbPath.
+// Call AutoMigrate from the daemon start path after open.
 func NewRepository(dbPath string) (*Repository, error) {
 	// create db if not exists
-	db, err := sqlx.Connect("sqlite3", dbPath)
+	db, err := sqlx.Connect("sqlite3", sqliteDSN(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database at %q: %w", dbPath, err)
 	}
@@ -76,17 +88,22 @@ func NewRepository(dbPath string) (*Repository, error) {
 }
 
 // AutoMigrate creates the clipboard_items table if it doesn't exist.
+// Also adds the sensitive column on older databases.
 func (r *Repository) AutoMigrate() error {
 	_, err := r.db.Exec(`
 		CREATE TABLE IF NOT EXISTS clipboard_items (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			clip_text TEXT NOT NULL,
 			text_hash TEXT NOT NULL,
-			time_stamp DATETIME NOT NULL
+			time_stamp DATETIME NOT NULL,
+			sensitive INTEGER NOT NULL DEFAULT 0
 		)
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to create clipboard_items table: %w", err)
+	}
+	if err := r.ensureSensitiveColumn(); err != nil {
+		return err
 	}
 	// Create index on time_stamp for better query performance
 	_, err = r.db.Exec(`
@@ -95,6 +112,28 @@ func (r *Repository) AutoMigrate() error {
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to create index idx_time_stamp on clipboard_items: %w", err)
+	}
+	return nil
+}
+
+func (r *Repository) ensureSensitiveColumn() error {
+	var count int
+	err := r.db.Get(&count, `
+		SELECT COUNT(*) FROM pragma_table_info('clipboard_items') WHERE name = 'sensitive'
+	`)
+	if err != nil {
+		return fmt.Errorf("failed to check sensitive column: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	_, err = r.db.Exec(`ALTER TABLE clipboard_items ADD COLUMN sensitive INTEGER NOT NULL DEFAULT 0`)
+	if err != nil {
+		// tolerate races / already-exists from a concurrent open
+		if strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return nil
+		}
+		return fmt.Errorf("failed to add sensitive column: %w", err)
 	}
 	return nil
 }
@@ -119,7 +158,7 @@ func (r *Repository) SetDBFilesPermissions() error {
 func (r *Repository) Read(offset, limit int) ([]ClipboardItem, error) {
 	var items []ClipboardItem
 	err := r.db.Select(&items, `
-		SELECT id, clip_text, text_hash, time_stamp
+		SELECT id, clip_text, text_hash, time_stamp, sensitive
 		FROM clipboard_items
 		ORDER BY time_stamp DESC
 		LIMIT ? OFFSET ?
@@ -130,40 +169,79 @@ func (r *Repository) Read(offset, limit int) ([]ClipboardItem, error) {
 	return items, nil
 }
 
-// Write inserts a new clipboard item or updates timestamp if it already exists.
-func (r *Repository) Write(item []byte) error {
+// Write inserts a new clipboard item or updates timestamp and sensitive flag on dedup.
+// Retries the whole SELECT+mutate on SQLite busy/locked.
+func (r *Repository) Write(item []byte, sensitive bool) error {
+	return withBusyRetry(func() error {
+		return r.writeOnce(item, sensitive)
+	})
+}
+
+// writeOnce runs one SELECT + INSERT/UPDATE attempt.
+// Begin is IMMEDIATE via DSN _txlock -> serialize upsert vs concurrent writers (tmux + daemon).
+func (r *Repository) writeOnce(item []byte, sensitive bool) error {
 	sum := sha256.Sum256(item)
 	textHash := hex.EncodeToString(sum[:])
 
+	tx, err := r.db.Beginx()
+	if err != nil {
+		return fmt.Errorf("failed to begin write tx (hash=%s): %w", textHash, err)
+	}
+	defer func() {
+		if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
+			err = errors.Join(err, fmt.Errorf("failed to rollback write tx (hash=%s): %w", textHash, rbErr))
+		}
+	}()
+
 	var existingItem ClipboardItem
-	err := r.db.Get(&existingItem, `
-		SELECT id, clip_text, text_hash, time_stamp
+	err = tx.Get(&existingItem, `
+		SELECT id, clip_text, text_hash, time_stamp, sensitive
 		FROM clipboard_items
 		WHERE text_hash = ?
 	`, textHash)
 
+	sensInt := 0
+	if sensitive {
+		sensInt = 1
+	}
+
 	if errors.Is(err, sql.ErrNoRows) {
-		_, err = r.db.Exec(`
-			INSERT INTO clipboard_items (clip_text, text_hash, time_stamp)
-			VALUES (?, ?, ?)
-		`, string(item), textHash, time.Now())
+		_, err = tx.Exec(`
+			INSERT INTO clipboard_items (clip_text, text_hash, time_stamp, sensitive)
+			VALUES (?, ?, ?, ?)
+		`, string(item), textHash, time.Now(), sensInt)
 		if err != nil {
 			return fmt.Errorf("failed to insert clipboard item (hash=%s, length=%d): %w", textHash, len(item), err)
 		}
-		return nil
-	}
-	if err != nil {
+	} else if err != nil {
 		return fmt.Errorf("failed to check for existing clipboard item (hash=%s): %w", textHash, err)
+	} else {
+		_, err = tx.Exec(`
+			UPDATE clipboard_items
+			SET time_stamp = ?, sensitive = ?
+			WHERE id = ?
+		`, time.Now(), sensInt, existingItem.ID)
+		if err != nil {
+			return fmt.Errorf("failed to update timestamp for clipboard item (id=%d, hash=%s): %w",
+				existingItem.ID, textHash, err)
+		}
 	}
 
-	_, err = r.db.Exec(`
-		UPDATE clipboard_items
-		SET time_stamp = ?
-		WHERE id = ?
-	`, time.Now(), existingItem.ID)
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit write tx (hash=%s): %w", textHash, err)
+	}
+	return nil
+}
+
+// DeleteExpiredSensitive removes sensitive rows older than ttlSeconds.
+func (r *Repository) DeleteExpiredSensitive(ttlSeconds int) error {
+	_, err := r.db.Exec(`
+		DELETE FROM clipboard_items
+		WHERE sensitive = 1
+		  AND time_stamp < datetime('now', ?, 'localtime')
+	`, fmt.Sprintf("-%d seconds", ttlSeconds))
 	if err != nil {
-		return fmt.Errorf("failed to update timestamp for clipboard item (id=%d, hash=%s): %w",
-			existingItem.ID, textHash, err)
+		return fmt.Errorf("failed to delete expired sensitive clipboard items (ttl=%d seconds): %w", ttlSeconds, err)
 	}
 	return nil
 }

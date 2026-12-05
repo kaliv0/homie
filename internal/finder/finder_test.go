@@ -192,6 +192,47 @@ func TestLoadMoreSignalCoalesce(t *testing.T) {
 	}
 }
 
+func TestDisplayText(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		item storage.ClipboardItem
+		want string
+	}{
+		{name: "normal", item: storage.ClipboardItem{ClipText: "hello"}, want: "hello"},
+		{name: "sensitive", item: storage.ClipboardItem{ClipText: "secret", Sensitive: true}, want: SensitiveMask},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := displayText(tt.item); got != tt.want {
+				t.Errorf("displayText(...) = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSensitiveSelectionUsesClipText(t *testing.T) {
+	t.Parallel()
+	// Mirrors ListHistory paste path: selected indexes read ClipText, not displayText.
+	item := storage.ClipboardItem{ClipText: "ghp_abcdef0123456789", Sensitive: true}
+	if got := displayText(item); got != SensitiveMask {
+		t.Fatalf("displayText = %q, want %q", got, SensitiveMask)
+	}
+	history := []storage.ClipboardItem{item}
+	idxs := []int{0}
+	out := make([]string, 0, len(idxs))
+	for _, i := range idxs {
+		out = append(out, history[i].ClipText)
+	}
+	if len(out) != 1 || out[0] != item.ClipText {
+		t.Fatalf("paste path = %q, want ClipText %q", out, item.ClipText)
+	}
+	if out[0] == SensitiveMask {
+		t.Fatal("paste must not use SensitiveMask")
+	}
+}
+
 func TestTruncateLines(t *testing.T) {
 	t.Parallel()
 

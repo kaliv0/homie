@@ -19,6 +19,15 @@ const (
 	DefaultMinSearchMatches    = 1
 	DefaultPreviewWidthPercent = 50
 	DefaultPreviewMaxLines     = 0
+
+	DefaultSensitiveDetect     = true
+	DefaultSensitiveAction     = SensitiveActionStoreShort
+	DefaultSensitiveTTLSeconds = 30
+	MinSensitiveTTLSeconds     = 10
+	MaxSensitiveTTLSeconds     = 300
+
+	SensitiveActionStoreShort = "store_short"
+	SensitiveActionSkip       = "skip"
 )
 
 // Config holds resolved homie settings after load and normalize.
@@ -26,6 +35,7 @@ type Config struct {
 	LogFile             string
 	PIDFile             string
 	PromptPosition      string
+	SensitiveAction     string
 	Limit               int
 	TTL                 int
 	Keep                int
@@ -33,9 +43,11 @@ type Config struct {
 	MinSearchMatches    int
 	PreviewWidthPercent int
 	PreviewMaxLines     int
+	SensitiveTTLSeconds int
 	Verbose             bool
 	ExactMatchOnly      bool
 	PreviewLineWrap     bool
+	SensitiveDetect     bool
 }
 
 // Parse builds Config from a populated viper instance (after ReadConfig).
@@ -44,6 +56,7 @@ func Parse(v *viper.Viper) *Config {
 		LogFile:             v.GetString(LogFile),
 		PIDFile:             v.GetString(PIDFile),
 		PromptPosition:      v.GetString(PromptPosition),
+		SensitiveAction:     v.GetString(SensitiveAction),
 		Limit:               v.GetInt(Limit),
 		TTL:                 v.GetInt(TTL),
 		Keep:                v.GetInt(Keep),
@@ -51,9 +64,11 @@ func Parse(v *viper.Viper) *Config {
 		MinSearchMatches:    v.GetInt(MinSearchMatches),
 		PreviewWidthPercent: v.GetInt(PreviewWidthPercent),
 		PreviewMaxLines:     v.GetInt(PreviewMaxLines),
+		SensitiveTTLSeconds: v.GetInt(SensitiveTTLSeconds),
 		Verbose:             v.GetBool(Verbose),
 		ExactMatchOnly:      v.GetBool(ExactMatchOnly),
 		PreviewLineWrap:     v.GetBool(PreviewLineWrap),
+		SensitiveDetect:     v.GetBool(SensitiveDetect),
 	}
 	c.normalize()
 	return c
@@ -101,6 +116,27 @@ func (c *Config) normalize() {
 		pos = DefaultPromptPosition
 	}
 	c.PromptPosition = pos
+
+	action := strings.ToLower(strings.TrimSpace(c.SensitiveAction))
+	if action != SensitiveActionStoreShort && action != SensitiveActionSkip {
+		if c.SensitiveAction != "" {
+			warn("%s %q invalid, using %q\n", SensitiveAction, c.SensitiveAction, DefaultSensitiveAction)
+		}
+		action = DefaultSensitiveAction
+	}
+	c.SensitiveAction = action
+
+	switch {
+	case c.SensitiveTTLSeconds <= 0:
+		warn("%s %d invalid, using %d\n", SensitiveTTLSeconds, c.SensitiveTTLSeconds, DefaultSensitiveTTLSeconds)
+		c.SensitiveTTLSeconds = DefaultSensitiveTTLSeconds
+	case c.SensitiveTTLSeconds < MinSensitiveTTLSeconds:
+		warn("%s %d below %d, using %d\n", SensitiveTTLSeconds, c.SensitiveTTLSeconds, MinSensitiveTTLSeconds, MinSensitiveTTLSeconds)
+		c.SensitiveTTLSeconds = MinSensitiveTTLSeconds
+	case c.SensitiveTTLSeconds > MaxSensitiveTTLSeconds:
+		warn("%s %d above %d, using %d\n", SensitiveTTLSeconds, c.SensitiveTTLSeconds, MaxSensitiveTTLSeconds, MaxSensitiveTTLSeconds)
+		c.SensitiveTTLSeconds = MaxSensitiveTTLSeconds
+	}
 
 	c.resolvePaths()
 }

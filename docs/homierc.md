@@ -33,14 +33,20 @@ Related paths (not set in `.homierc`):
   preview_width_percent  int     preview pane width percent, 1-99 (default 50)
   exact_match_only       bool    contiguous substring match; set false for fuzzy (default true)
   preview_max_lines      int     preview line cap; 0 = unlimited (default 0)
+  sensitive_detect       bool    classify known secret shapes on write (default true)
+  sensitive_action       string  store_short or skip when detect hits (default store_short)
+  sensitive_ttl_seconds  int     auto-clear delay for sensitive rows, 10-300 (default 30)
 ```
 
 On daemon start, entries older than `ttl` days are removed if `ttl > 0` - otherwise the oldest entries are trimmed when count exceeds `threshold`, preserving at most `keep` rows.
+
+When `sensitive_detect` is on, Homie flags known secret shapes (tokens, PEM private keys, labelled passwords, credential URLs, and similar). With `store_short` those rows are masked as `[sensitive]` in history and deleted after `sensitive_ttl_seconds`. With `skip` they are not stored. Sensitive cleanup is best-effort and idle-gated so clipboard writes prefer durability. Homie is not a vault: bare unmarked passwords may still be kept, and the live clipboard is unchanged.
 
 Negative `keep`, `threshold`, `ttl`, or `limit` are normalized at startup.
 `min_search_matches` below 1 becomes 1. `preview_width_percent` outside 1-99 becomes 50.
 `prompt_position` is trimmed and lowercased; anything other than `top`/`bottom` becomes `bottom`.
 Negative `preview_max_lines` becomes 0.
+Invalid `sensitive_action` becomes `store_short`. `sensitive_ttl_seconds` is clamped to 10-300 (0 or negative becomes 30).
 
 ### SEE ALSO
 

@@ -28,6 +28,9 @@ const (
 	ExactMatchOnly      = "exact_match_only"
 	PreviewMaxLines     = "preview_max_lines"
 	PreviewLineWrap     = "preview_line_wrap"
+	SensitiveDetect     = "sensitive_detect"
+	SensitiveAction     = "sensitive_action"
+	SensitiveTTLSeconds = "sensitive_ttl_seconds"
 )
 
 const (
@@ -80,6 +83,9 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault(PreviewMaxLines, DefaultPreviewMaxLines)
 	v.SetDefault(PreviewLineWrap, false)
 	v.SetDefault(ExactMatchOnly, true)
+	v.SetDefault(SensitiveDetect, DefaultSensitiveDetect)
+	v.SetDefault(SensitiveAction, DefaultSensitiveAction)
+	v.SetDefault(SensitiveTTLSeconds, DefaultSensitiveTTLSeconds)
 }
 
 var (

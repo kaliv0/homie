@@ -12,6 +12,9 @@ import (
 	"github.com/kaliv0/homie/internal/storage"
 )
 
+// Mask shown in list and preview for sensitive rows. Fuzzy search matches this label only.
+const SensitiveMask = "[sensitive]"
+
 // HistoryReader provides paginated access to clipboard history.
 type HistoryReader interface {
 	Read(offset, limit int) ([]storage.ClipboardItem, error)
@@ -121,7 +124,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 			// WithHotReloadLock covers itemFunc only -> preview must RLock itself
 			s.mu.RLock()
 			defer s.mu.RUnlock()
-			return truncateLines(s.history[i].ClipText, opts.PreviewMaxLines)
+			return truncateLines(displayText(s.history[i]), opts.PreviewMaxLines)
 		}),
 
 		// reloads passed history slice automatically when items appended
@@ -158,7 +161,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		&s.history,
 		// itemFunc -> returns items in main history list
 		func(i int) string {
-			return s.history[i].ClipText
+			return displayText(s.history[i])
 		},
 		findOpts...,
 	)
@@ -174,6 +177,14 @@ func shouldLoadMore(query string, matchCount, minMatches, loaded, total int) boo
 		return false
 	}
 	return loaded < total
+}
+
+// displayText returns the finder label for an item. Sensitive rows stay masked.
+func displayText(item storage.ClipboardItem) string {
+	if item.Sensitive {
+		return SensitiveMask
+	}
+	return item.ClipText
 }
 
 // truncateLines keeps at most max lines. max == 0 leaves s unchanged.

@@ -67,6 +67,17 @@ func assertFinderNormalized(t *testing.T, got, want Config) {
 	}
 }
 
+func assertSensitiveNormalized(t *testing.T, got, want Config) {
+	t.Helper()
+	if got.SensitiveDetect != want.SensitiveDetect ||
+		got.SensitiveAction != want.SensitiveAction ||
+		got.SensitiveTTLSeconds != want.SensitiveTTLSeconds {
+		t.Fatalf("got detect=%v action=%q ttl=%d, want detect=%v action=%q ttl=%d",
+			got.SensitiveDetect, got.SensitiveAction, got.SensitiveTTLSeconds,
+			want.SensitiveDetect, want.SensitiveAction, want.SensitiveTTLSeconds)
+	}
+}
+
 func defaultFinderConfig() Config {
 	return Config{
 		MinSearchMatches:    DefaultMinSearchMatches,
@@ -195,6 +206,108 @@ func TestConfig_normalize_finder(t *testing.T) {
 	}
 }
 
+func TestConfig_normalize_sensitive(t *testing.T) {
+	tests := []struct {
+		name   string
+		before Config
+		want   Config
+	}{
+		{
+			name:   "defaults action and ttl when empty",
+			before: Config{},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
+			},
+		},
+		{
+			name: "keeps valid values",
+			before: Config{
+				SensitiveDetect:     true,
+				SensitiveAction:     SensitiveActionSkip,
+				SensitiveTTLSeconds: 60,
+			},
+			want: Config{
+				SensitiveDetect:     true,
+				SensitiveAction:     SensitiveActionSkip,
+				SensitiveTTLSeconds: 60,
+			},
+		},
+		{
+			name:   "action case and trim",
+			before: Config{SensitiveAction: "  SKIP ", SensitiveTTLSeconds: 30},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     SensitiveActionSkip,
+				SensitiveTTLSeconds: 30,
+			},
+		},
+		{
+			name:   "invalid action",
+			before: Config{SensitiveAction: "delete", SensitiveTTLSeconds: 30},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     DefaultSensitiveAction,
+				SensitiveTTLSeconds: 30,
+			},
+		},
+		{
+			name:   "ttl zero becomes default",
+			before: Config{SensitiveAction: SensitiveActionStoreShort, SensitiveTTLSeconds: 0},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     SensitiveActionStoreShort,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
+			},
+		},
+		{
+			name:   "ttl negative becomes default",
+			before: Config{SensitiveAction: SensitiveActionStoreShort, SensitiveTTLSeconds: -5},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     SensitiveActionStoreShort,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
+			},
+		},
+		{
+			name:   "ttl below min clamps",
+			before: Config{SensitiveAction: SensitiveActionStoreShort, SensitiveTTLSeconds: 5},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     SensitiveActionStoreShort,
+				SensitiveTTLSeconds: MinSensitiveTTLSeconds,
+			},
+		},
+		{
+			name:   "ttl above max clamps",
+			before: Config{SensitiveAction: SensitiveActionStoreShort, SensitiveTTLSeconds: 999},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     SensitiveActionStoreShort,
+				SensitiveTTLSeconds: MaxSensitiveTTLSeconds,
+			},
+		},
+		{
+			name:   "detect false kept",
+			before: Config{SensitiveDetect: false, SensitiveAction: SensitiveActionStoreShort, SensitiveTTLSeconds: 30},
+			want: Config{
+				SensitiveDetect:     false,
+				SensitiveAction:     SensitiveActionStoreShort,
+				SensitiveTTLSeconds: 30,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := tt.before
+			c.normalize()
+			assertSensitiveNormalized(t, c, tt.want)
+		})
+	}
+}
+
 func TestConfig_normalize_warnings(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -214,13 +327,18 @@ func TestConfig_normalize_warnings(t *testing.T) {
 				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				SensitiveAction:     DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 			verbose:   true,
 			wantEmpty: true,
 		},
 		{
-			name:    "warns when verbose and negative",
-			before:  Config{Keep: -2, TTL: -2, Threshold: -3, Limit: -4},
+			name: "warns when verbose and negative",
+			before: Config{
+				Keep: -2, TTL: -2, Threshold: -3, Limit: -4,
+				SensitiveAction: DefaultSensitiveAction, SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
+			},
 			verbose: true,
 			wantSub: []string{"keep", "ttl", "threshold", "limit"},
 		},
@@ -229,9 +347,22 @@ func TestConfig_normalize_warnings(t *testing.T) {
 			before: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: 0, PromptPosition: "side", PreviewWidthPercent: 0, PreviewMaxLines: -1,
+				SensitiveAction: DefaultSensitiveAction, SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 			verbose: true,
 			wantSub: []string{"min_search_matches", "prompt_position", "preview_width_percent", "preview_max_lines"},
+		},
+		{
+			name: "warns sensitive clamps when verbose",
+			before: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+				SensitiveAction:     "nope",
+				SensitiveTTLSeconds: 5,
+			},
+			verbose: true,
+			wantSub: []string{"sensitive_action", "sensitive_ttl_seconds"},
 		},
 	}
 
@@ -276,6 +407,8 @@ func TestParse(t *testing.T) {
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 				PreviewMaxLines: DefaultPreviewMaxLines, PreviewLineWrap: false,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -285,6 +418,8 @@ func TestParse(t *testing.T) {
 				Keep: 15, TTL: 7, Limit: 8, Threshold: DefaultThreshold,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -294,6 +429,8 @@ func TestParse(t *testing.T) {
 				Keep: 10, Limit: 99, Threshold: DefaultThreshold,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -303,6 +440,8 @@ func TestParse(t *testing.T) {
 				Keep: DefaultKeep, Limit: 99, Threshold: DefaultThreshold,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -312,6 +451,8 @@ func TestParse(t *testing.T) {
 				Keep: 0, Threshold: 0, Limit: 0,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -321,6 +462,8 @@ func TestParse(t *testing.T) {
 				Keep: 0, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -330,6 +473,8 @@ func TestParse(t *testing.T) {
 				Keep: DefaultKeep, Threshold: 0, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -339,6 +484,8 @@ func TestParse(t *testing.T) {
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -348,6 +495,8 @@ func TestParse(t *testing.T) {
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: 4, PromptPosition: "top", PreviewWidthPercent: 40,
 				ExactMatchOnly: true, PreviewMaxLines: 8, PreviewLineWrap: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -358,6 +507,8 @@ func TestParse(t *testing.T) {
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: false,
 				PreviewMaxLines: DefaultPreviewMaxLines,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
 			},
 		},
 		{
@@ -368,6 +519,29 @@ func TestParse(t *testing.T) {
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
 				PreviewMaxLines: DefaultPreviewMaxLines,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: DefaultSensitiveTTLSeconds,
+			},
+		},
+		{
+			name: "sensitive keys",
+			yaml: "sensitive_detect: false\nsensitive_action: skip\nsensitive_ttl_seconds: 45\n",
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: false, SensitiveAction: SensitiveActionSkip, SensitiveTTLSeconds: 45,
+			},
+		},
+		{
+			name: "sensitive clamps from yaml",
+			yaml: "sensitive_action: drop\nsensitive_ttl_seconds: 900\n",
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				SensitiveDetect: DefaultSensitiveDetect, SensitiveAction: DefaultSensitiveAction,
+				SensitiveTTLSeconds: MaxSensitiveTTLSeconds,
 			},
 		},
 	}
@@ -377,6 +551,7 @@ func TestParse(t *testing.T) {
 			cfg := Parse(viperFromYAML(t, tt.yaml))
 			assertNormalized(t, *cfg, tt.want)
 			assertFinderNormalized(t, *cfg, tt.want)
+			assertSensitiveNormalized(t, *cfg, tt.want)
 		})
 	}
 

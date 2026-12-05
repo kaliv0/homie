@@ -99,6 +99,7 @@ After that it will scan the database and if there are records above certain limi
   (See [.homierc example](https://github.com/kaliv0/homie/blob/main/examples/.homierc))
 - Using `ttl` strategy will delete the oldest records (specified in the config as <i>ttl: \<days></i>) disregarding the total amount of items in the db.
 - Size-based cleanup runs when `ttl` is `0` (or unset) and the history count exceeds `threshold`, preserving `keep` rows.
+- Known secret shapes (tokens, private keys, labelled passwords, and similar) are masked as `[sensitive]` and auto-cleared after a short TTL (default 30s). Homie is not a vault; bare unmarked passwords may still be stored. See [docs/homierc.md](docs/homierc.md).
 
 ---
 

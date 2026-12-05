@@ -37,7 +37,7 @@ var writeCmd = &cobra.Command{
 		}
 		defer closeDB(db)
 
-		return db.Write([]byte(text))
+		return clipboard.Persist(db, cfg, []byte(text))
 	},
 }
 

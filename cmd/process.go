@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os/signal"
+	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	gclip "golang.design/x/clipboard"
@@ -15,6 +18,11 @@ import (
 	"github.com/kaliv0/homie/internal/daemon"
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
+)
+
+const (
+	sensitiveSweepInterval   = 10 * time.Second
+	sensitiveSweepIdleWindow = 1 * time.Second
 )
 
 var (
@@ -139,16 +147,68 @@ func runProcess(cfg *config.Config) error {
 	if err := storage.CleanOldHistory(db, cleanup); err != nil {
 		log.Println(err)
 	}
+	if err := db.DeleteExpiredSensitive(cfg.SensitiveTTLSeconds); err != nil && log.Verbose() {
+		log.Println(err)
+	}
 
 	// Ignore SIGHUP so the daemon survives terminal/session closure (e.g. tmux exit)
 	signal.Ignore(syscall.SIGHUP)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	var sweepWG sync.WaitGroup
+	// Cancel first, then wait for sweep, then closeDB (defer LIFO).
+	defer func() {
+		stop()
+		sweepWG.Wait()
+	}()
+
+	var lastWriteAt atomic.Int64 // unix nano; 0 means no watch write yet
+	sweepWG.Go(func() {
+		sweepExpiredSensitive(ctx, db, cfg.SensitiveTTLSeconds, &lastWriteAt)
+	})
 
 	if err := gclip.Init(); err != nil {
 		return fmt.Errorf("failed to initialize clipboard: %w", err)
 	}
-	return clipboard.TrackClipboard(ctx, db, gclip.Watch(ctx, gclip.FmtText))
+	writer := clipboard.ClassifyWriter{
+		DB:  db,
+		Cfg: cfg,
+		OnStored: func() {
+			lastWriteAt.Store(time.Now().UnixNano())
+		},
+	}
+	return clipboard.TrackClipboard(ctx, writer, gclip.Watch(ctx, gclip.FmtText))
+}
+
+// shouldSkipSensitiveSweep is true when a watch write landed within idleWindow.
+func shouldSkipSensitiveSweep(now, lastWrite time.Time, idleWindow time.Duration) bool {
+	if lastWrite.IsZero() {
+		return false
+	}
+	return now.Sub(lastWrite) < idleWindow
+}
+
+// sweepExpiredSensitive deletes expired sensitive rows on a ticker until ctx cancel.
+// Skips a tick when a daemon watch write succeeded within the idle window.
+func sweepExpiredSensitive(ctx context.Context, db *storage.Repository, ttlSeconds int, lastWriteAt *atomic.Int64) {
+	ticker := time.NewTicker(sensitiveSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			var lastWrite time.Time
+			if ns := lastWriteAt.Load(); ns != 0 {
+				lastWrite = time.Unix(0, ns)
+			}
+			if shouldSkipSensitiveSweep(time.Now(), lastWrite, sensitiveSweepIdleWindow) {
+				continue
+			}
+			if err := db.DeleteExpiredSensitive(ttlSeconds); err != nil && log.Verbose() {
+				log.Println(err)
+			}
+		}
+	}
 }
 
 func init() {

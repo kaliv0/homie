@@ -113,9 +113,13 @@ func handleLoadChannel(s *session, db HistoryReader,
 }
 
 func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, total int, opts ListOptions) ([]int, error) {
+	// hide preview while min_search_matches pagination is still fetching pages
+	// so weak first-page hits do not flash before the settled match set
+	var hidePreview atomic.Bool
+
 	findOpts := []fzfx.Option{
 		fzfx.WithPreviewWindow(func(i, width, height int) string {
-			if i == -1 {
+			if i == -1 || hidePreview.Load() {
 				return ""
 			}
 			// WithHotReloadLock covers itemFunc only -> preview must RLock itself
@@ -132,7 +136,9 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		fzfx.WithPreviewMaxLines(opts.PreviewMaxLines),
 
 		fzfx.WithOnFilter(func(query string, matchCount int) {
-			if shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total) {
+			more := shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total)
+			hidePreview.Store(more)
+			if more {
 				select {
 				case loadMore <- struct{}{}:
 				default:

@@ -1,0 +1,31 @@
+name: release
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: "go.mod"
+      - name: Build
+        run: |
+          VERSION=${GITHUB_REF_NAME#v}
+          ARCH=$(uname -m)
+          OUT="homie_${{ runner.os }}_${ARCH}"
+          go build -ldflags "-X github.com/kaliv0/homie/cmd.version=${VERSION}" -o "${OUT}" .
+      - name: Upload release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: homie_*

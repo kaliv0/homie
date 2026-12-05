@@ -20,24 +20,13 @@ var writeCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("failed to read stdin: %w", err)
 		}
-		// tmux copy-pipe appends a trailing newline -> strip it before persist
+		// tmux copy-pipe appends a trailing newline -> strip it
 		text := strings.TrimRight(string(data), "\n")
-		// check if we need to persist at all
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
-
-		if err := clipboard.WriteSelection(text); err != nil {
-			return err
-		}
-
-		db, err := openDB()
-		if err != nil {
-			return err
-		}
-		defer closeDB(db)
-
-		return db.Write([]byte(text))
+		// pushe selection to the system clipboard -> daemon watch path persists
+		return clipboard.WriteSelection(text)
 	},
 }
 

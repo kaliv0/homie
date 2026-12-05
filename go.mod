@@ -2,6 +2,8 @@ module github.com/kaliv0/homie
 
 go 1.27.0
 
+toolchain go1.27.4
+
 require (
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/ktr0731/go-fuzzyfinder v0.9.0

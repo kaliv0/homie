@@ -118,3 +118,49 @@ func TestStatus_UnlockedPidfile(t *testing.T) {
 		})
 	}
 }
+
+func TestIsHomieRun(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		args []string
+		want bool
+	}{
+		{name: "homie run", args: []string{"homie", "run"}, want: true},
+		{name: "full path", args: []string{"/usr/local/bin/homie", "run"}, want: true},
+		{name: "extra args", args: []string{"homie", "run", "--verbose"}, want: true},
+		{name: "run before path", args: []string{"run", "/opt/homie"}, want: true},
+		{name: "missing run", args: []string{"homie", "start"}, want: false},
+		{name: "missing homie", args: []string{"other", "run"}, want: false},
+		{name: "substring not basename", args: []string{"nothomie", "run"}, want: false},
+		{name: "empty", args: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := isHomieRun(tt.args); got != tt.want {
+				t.Fatalf("isHomieRun(%q) = %v, want %v", tt.args, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEnsureHomieDaemon(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects this test process", func(t *testing.T) {
+		t.Parallel()
+		if err := ensureHomieDaemon(os.Getpid()); err == nil {
+			t.Fatal("expected error for non-homie test process")
+		}
+	})
+
+	t.Run("rejects dead pid", func(t *testing.T) {
+		t.Parallel()
+		if err := ensureHomieDaemon(deadPID); err == nil {
+			t.Fatal("expected error for dead pid")
+		}
+	})
+}

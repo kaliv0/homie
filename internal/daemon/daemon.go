@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -19,6 +20,8 @@ const (
 	pidFilePerm   = 0o600
 	pollInterval  = 100 * time.Millisecond
 	daemonTimeout = 3 * time.Second
+	daemonArg     = "run"
+	daemonBase    = "homie"
 )
 
 // ErrAlreadyRunning is returned when another daemon holds the pidfile lock.
@@ -110,6 +113,9 @@ func Stop(cfg *config.Config) error {
 		return err
 	}
 	if running {
+		if err := ensureHomieDaemon(pid); err != nil {
+			return err
+		}
 		proc, err := os.FindProcess(pid)
 		if err != nil {
 			return err
@@ -165,4 +171,28 @@ func readPID(path string) (int, error) {
 		return 0, err
 	}
 	return strconv.Atoi(strings.TrimSpace(string(data)))
+}
+
+func ensureHomieDaemon(pid int) error {
+	args, err := processArgs(pid)
+	if err != nil {
+		return fmt.Errorf("verify daemon pid %d: %w", pid, err)
+	}
+	if !isHomieRun(args) {
+		return fmt.Errorf("pid %d is not a homie daemon (args=%q), refusing SIGTERM",
+			pid, strings.Join(args, " "))
+	}
+	return nil
+}
+
+func isHomieRun(args []string) bool {
+	hasHomie, hasRun := false, false
+	for _, a := range args {
+		hasHomie = hasHomie || filepath.Base(a) == daemonBase
+		hasRun = hasRun || a == daemonArg
+		if hasHomie && hasRun {
+			return true
+		}
+	}
+	return false
 }

@@ -1,10 +1,14 @@
 module github.com/kaliv0/homie
 
-go 1.27.0
+go 1.27
+
+toolchain go1.27.4
+
+// replace github.com/kaliv0/go-fzfx => ../go-fuzzyfinder
 
 require (
 	github.com/jmoiron/sqlx v1.4.0
-	github.com/ktr0731/go-fuzzyfinder v0.9.0
+	github.com/kaliv0/go-fzfx v0.6.2
 	github.com/mattn/go-sqlite3 v1.14.47
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
@@ -22,10 +26,8 @@ require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/ktr0731/go-ansisgr v0.1.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.0 // indirect
-	github.com/mattn/go-runewidth v0.0.24 // indirect
-	github.com/nsf/termbox-go v1.1.1 // indirect
+	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.2 // indirect
-	github.com/pkg/errors v0.9.1 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
@@ -38,6 +40,6 @@ require (
 	golang.org/x/image v0.43.0 // indirect
 	golang.org/x/mobile v0.0.0-20260611195102-4dd8f1dbf5d2 // indirect
 	golang.org/x/term v0.44.0 // indirect
-	golang.org/x/text v0.38.0 // indirect
+	golang.org/x/text v0.41.0 // indirect
 	gopkg.in/check.v1 v1.0.0-20190902080502-41f04d3bba15 // indirect
 )

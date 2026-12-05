@@ -21,18 +21,26 @@ Related paths (not set in `.homierc`):
 ### Options
 
 ```
-  limit      int     history items loaded per page (default 20)
-  keep       int     rows kept after size-based cleanup (default 20)
-  ttl        int     keep history this many days; 0 disables ttl cleanup (default 0)
-  threshold  int     max stored records for size-based cleanup (default 500)
-  pid_file   string  daemon pidfile path; supports ~ (default: XDG runtime dir)
-  log_file   string  append logs here, mode 0600 (default "")
-  verbose    bool    diagnostic messages (default false)
+  limit                  int     history items loaded per page (default 20)
+  keep                   int     rows kept after size-based cleanup (default 20)
+  ttl                    int     keep history this many days; 0 disables ttl cleanup (default 0)
+  threshold              int     max stored records for size-based cleanup (default 500)
+  pid_file               string  daemon pidfile path; supports ~ (default: XDG runtime dir)
+  log_file               string  append logs here, mode 0600 (default "")
+  verbose                bool    diagnostic messages (default false)
+  min_search_matches     int     keep loading pages until this many matches (default 1)
+  prompt_position        string  prompt/header block: top or bottom (default bottom)
+  preview_width_percent  int     preview pane width percent, 1-99 (default 50)
+  exact_match_only       bool    contiguous substring match; set false for fuzzy (default true)
+  preview_max_lines      int     preview line cap; 0 = unlimited (default 0)
 ```
 
 On daemon start, entries older than `ttl` days are removed if `ttl > 0` - otherwise the oldest entries are trimmed when count exceeds `threshold`, preserving at most `keep` rows.
 
 Negative `keep`, `threshold`, `ttl`, or `limit` are normalized at startup.
+`min_search_matches` below 1 becomes 1. `preview_width_percent` outside 1-99 becomes 50.
+`prompt_position` is trimmed and lowercased; anything other than `top`/`bottom` becomes `bottom`.
+Negative `preview_max_lines` becomes 0.
 
 ### SEE ALSO
 

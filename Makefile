@@ -1,4 +1,4 @@
-GOLANGCI_VERSION ?= v2.13.2
+GOLANGCI_VERSION ?= v2.15.0
 
 .PHONY: help mod-verify vet lint staticcheck build test test-race all
 
@@ -34,4 +34,4 @@ test:
 test-race:
 	go test -race ./...
 
-all: mod-verify lint build test
+all: mod-verify lint build test-race

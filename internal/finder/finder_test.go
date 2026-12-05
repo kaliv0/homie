@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kaliv0/homie/internal/storage"
@@ -100,8 +101,12 @@ func TestHandleLoadChannel(t *testing.T) {
 			s := &session{history: make([]storage.ClipboardItem, tt.initLen)}
 
 			// close + Wait -> loader drains queued signals before we assert
-			var wg sync.WaitGroup
-			loadMore := handleLoadChannel(s, reader, tt.offset, tt.limit, tt.total, &wg)
+			var (
+				wg     sync.WaitGroup
+				loaded atomic.Int64
+			)
+			loaded.Store(int64(tt.initLen))
+			loadMore := handleLoadChannel(s, reader, tt.offset, tt.limit, tt.total, &wg, &loaded)
 			for range tt.signals {
 				loadMore <- struct{}{}
 			}
@@ -114,6 +119,9 @@ func TestHandleLoadChannel(t *testing.T) {
 			if len(s.history) != tt.wantLen {
 				t.Fatalf("history len = %d, want %d", len(s.history), tt.wantLen)
 			}
+			if got := loaded.Load(); got != int64(tt.wantLen) {
+				t.Errorf("loaded atomic = %d, want %d", got, tt.wantLen)
+			}
 			if tt.wantTexts != nil {
 				var got []string
 				for _, item := range s.history[tt.initLen:] {
@@ -122,6 +130,92 @@ func TestHandleLoadChannel(t *testing.T) {
 				if !slices.Equal(got, tt.wantTexts) {
 					t.Errorf("loaded texts = %q, want %q", got, tt.wantTexts)
 				}
+			}
+		})
+	}
+}
+
+func TestShouldLoadMore(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		query      string
+		matchCount int
+		min        int
+		loaded     int
+		total      int
+		want       bool
+	}{
+		{name: "empty query", query: "", matchCount: 0, min: 3, loaded: 20, total: 100, want: false},
+		{name: "enough matches", query: "foo", matchCount: 3, min: 3, loaded: 20, total: 100, want: false},
+		{name: "need more", query: "foo", matchCount: 1, min: 3, loaded: 20, total: 100, want: true},
+		{name: "db exhausted", query: "foo", matchCount: 1, min: 3, loaded: 100, total: 100, want: false},
+		{name: "zero matches", query: "foo", matchCount: 0, min: 1, loaded: 20, total: 100, want: true},
+		{name: "loaded past total", query: "foo", matchCount: 0, min: 3, loaded: 120, total: 100, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := shouldLoadMore(tt.query, tt.matchCount, tt.min, tt.loaded, tt.total)
+			if got != tt.want {
+				t.Errorf("shouldLoadMore(...) = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadMoreSignalCoalesce(t *testing.T) {
+	t.Parallel()
+
+	// Same non-blocking send as findItemIdxs WithOnFilter -> loadMore is buffered 1.
+	ch := make(chan struct{}, 1)
+	send := func() {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	send()
+	send()
+
+	select {
+	case <-ch:
+	default:
+		t.Fatal("expected one queued signal")
+	}
+	select {
+	case <-ch:
+		t.Fatal("expected coalesced single signal")
+	default:
+	}
+}
+
+func TestTruncateLines(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		in   string
+		max  int
+		want string
+	}{
+		{name: "max zero unchanged", in: "a\nb\nc", max: 0, want: "a\nb\nc"},
+		{name: "exact line count", in: "a\nb\nc", max: 3, want: "a\nb\nc"},
+		{name: "under max", in: "a\nb", max: 5, want: "a\nb"},
+		{name: "mid truncate", in: "a\nb\nc\nd", max: 2, want: "a\nb\n..."},
+		{name: "single line keep", in: "only", max: 1, want: "only"},
+		{name: "single line cut multi", in: "a\nb", max: 1, want: "a\n..."},
+		{name: "empty string", in: "", max: 1, want: ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := truncateLines(tt.in, tt.max)
+			if got != tt.want {
+				t.Errorf("truncateLines(%q, %d) = %q, want %q", tt.in, tt.max, got, tt.want)
 			}
 		})
 	}

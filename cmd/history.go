@@ -23,7 +23,7 @@ var (
 		Long: `List clipboard history
   Use <tab> to pin and select multiple entries`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			output, err := fetchDisplayHistory(cfg.Limit)
+			output, err := fetchDisplayHistory(cfg)
 			if err != nil {
 				return err
 			}
@@ -63,13 +63,21 @@ var (
 	}
 )
 
-func fetchDisplayHistory(limit int) (string, error) {
+func fetchDisplayHistory(cfg *config.Config) (string, error) {
 	db, err := openDB()
 	if err != nil {
 		return "", err
 	}
 	defer closeDB(db)
-	return finder.ListHistory(db, limit)
+	return finder.ListHistory(db, finder.ListOptions{
+		PromptPosition:      cfg.PromptPosition,
+		Limit:               cfg.Limit,
+		MinSearchMatches:    cfg.MinSearchMatches,
+		PreviewWidthPercent: cfg.PreviewWidthPercent,
+		PreviewMaxLines:     cfg.PreviewMaxLines,
+		ExactMatchOnly:      cfg.ExactMatchOnly,
+		PreviewLineWrap:     cfg.PreviewLineWrap,
+	})
 }
 
 func pasteText(text string) error {

@@ -143,27 +143,47 @@ func TestConfig_normalize_finder(t *testing.T) {
 		{
 			name:   "min search matches below one",
 			before: Config{MinSearchMatches: 0, PromptPosition: "bottom", PreviewWidthPercent: 50},
-			want:   defaultFinderConfig(),
+			want: Config{
+				MinSearchMatches:    DefaultMinSearchMatches,
+				PromptPosition:      "bottom",
+				PreviewWidthPercent: 50,
+			},
 		},
 		{
 			name:   "min search matches negative",
 			before: Config{MinSearchMatches: -5, PromptPosition: "bottom", PreviewWidthPercent: 50},
-			want:   defaultFinderConfig(),
+			want: Config{
+				MinSearchMatches:    DefaultMinSearchMatches,
+				PromptPosition:      "bottom",
+				PreviewWidthPercent: 50,
+			},
 		},
 		{
 			name:   "preview width zero",
 			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: 0},
-			want:   defaultFinderConfig(),
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      "bottom",
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+			},
 		},
 		{
 			name:   "preview width negative",
 			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: -10},
-			want:   defaultFinderConfig(),
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      "bottom",
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+			},
 		},
 		{
 			name:   "preview width over 99",
 			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: 100},
-			want:   defaultFinderConfig(),
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      "bottom",
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+			},
 		},
 		{
 			name:   "prompt position case and trim",
@@ -182,7 +202,12 @@ func TestConfig_normalize_finder(t *testing.T) {
 		{
 			name:   "preview max lines negative",
 			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: 50, PreviewMaxLines: -3},
-			want:   defaultFinderConfig(),
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      "bottom",
+				PreviewWidthPercent: 50,
+				PreviewMaxLines:     DefaultPreviewMaxLines,
+			},
 		},
 	}
 

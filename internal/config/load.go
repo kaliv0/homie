@@ -15,7 +15,7 @@ const (
 	DefaultKeep      = 20
 	DefaultThreshold = 500
 
-	DefaultPromptPosition      = "bottom"
+	DefaultPromptPosition      = "top"
 	DefaultMinSearchMatches    = 1
 	DefaultPreviewWidthPercent = 50
 	DefaultPreviewMaxLines     = 0

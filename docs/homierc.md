@@ -29,7 +29,7 @@ Related paths (not set in `.homierc`):
   log_file               string  append logs here, mode 0600 (default "")
   verbose                bool    diagnostic messages (default false)
   min_search_matches     int     keep loading pages until this many matches (default 1)
-  prompt_position        string  prompt/header block: top or bottom (default bottom)
+  prompt_position        string  prompt/header block: top or bottom (default top)
   preview_width_percent  int     preview pane width percent, 1-99 (default 50)
   exact_match_only       bool    contiguous substring match; set false for fuzzy (default true)
   preview_max_lines      int     preview line cap; 0 = unlimited (default 0)

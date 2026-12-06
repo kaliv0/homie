@@ -34,6 +34,9 @@ type session struct {
 	history []storage.ClipboardItem
 }
 
+// browseNearEnd is how close the cursor must be to the last matched row to fetch another page.
+const browseNearEnd = 1
+
 // ListHistory loads clipboard history and presents a fuzzy finder.
 // Caller owns db open/close. ListHistory stops pagination before return -> safe to Close after.
 func ListHistory(db HistoryReader, opts ListOptions) (string, error) {
@@ -85,7 +88,7 @@ func ListHistory(db HistoryReader, opts ListOptions) (string, error) {
 
 func handleLoadChannel(s *session, db HistoryReader,
 	offset, limit, total int, wg *sync.WaitGroup, loaded *atomic.Int64) chan struct{} {
-	// signal more items needed -> triggered from fzfx.WithOnFilter
+	// signal more items needed -> triggered from fzfx.WithOnFilter or WithOnCursor
 	loadMore := make(chan struct{}, 1)
 	wg.Go(func() {
 		loadedOffset := offset
@@ -139,10 +142,12 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 			more := shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total)
 			hidePreview.Store(more)
 			if more {
-				select {
-				case loadMore <- struct{}{}:
-				default:
-				}
+				trySignalLoadMore(loadMore)
+			}
+		}),
+		fzfx.WithOnCursor(func(query string, cursorIndex, matchCount int) {
+			if shouldLoadMoreBrowse(query, cursorIndex, matchCount, int(loaded.Load()), total, browseNearEnd) {
+				trySignalLoadMore(loadMore)
 			}
 		}),
 	}
@@ -174,12 +179,32 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 	return idxs, nil
 }
 
+// trySignalLoadMore queues a load request without blocking when one is already pending.
+func trySignalLoadMore(loadMore chan struct{}) {
+	select {
+	case loadMore <- struct{}{}:
+	default:
+	}
+}
+
 // shouldLoadMore reports whether another DB page should be fetched while searching.
 func shouldLoadMore(query string, matchCount, minMatches, loaded, total int) bool {
 	if query == "" || matchCount >= minMatches {
 		return false
 	}
 	return loaded < total
+}
+
+// shouldLoadMoreBrowse reports whether another DB page should be fetched while browsing.
+// Empty query and cursor near the end of the loaded list -> fetch.
+func shouldLoadMoreBrowse(query string, cursorIndex, matchCount, loaded, total, nearEnd int) bool {
+	if query != "" || loaded >= total || matchCount == 0 {
+		return false
+	}
+	if nearEnd < 1 {
+		nearEnd = 1
+	}
+	return cursorIndex >= matchCount-nearEnd
 }
 
 // truncateLines keeps at most max lines. max == 0 leaves s unchanged.

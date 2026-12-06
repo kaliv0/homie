@@ -166,19 +166,46 @@ func TestShouldLoadMore(t *testing.T) {
 	}
 }
 
+func TestShouldLoadMoreBrowse(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		query       string
+		cursorIndex int
+		matchCount  int
+		loaded      int
+		total       int
+		nearEnd     int
+		want        bool
+	}{
+		{name: "empty near end", query: "", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, want: true},
+		{name: "non empty query", query: "foo", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, want: false},
+		{name: "loaded at total", query: "", cursorIndex: 9, matchCount: 10, loaded: 100, total: 100, nearEnd: 1, want: false},
+		{name: "far from end", query: "", cursorIndex: 0, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, want: false},
+		{name: "zero matches", query: "", cursorIndex: 0, matchCount: 0, loaded: 10, total: 100, nearEnd: 1, want: false},
+		{name: "nearEnd clamp", query: "", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 0, want: true},
+		{name: "nearEnd larger than matchCount", query: "", cursorIndex: 0, matchCount: 3, loaded: 3, total: 100, nearEnd: 10, want: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := shouldLoadMoreBrowse(tt.query, tt.cursorIndex, tt.matchCount, tt.loaded, tt.total, tt.nearEnd)
+			if got != tt.want {
+				t.Errorf("shouldLoadMoreBrowse(...) = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadMoreSignalCoalesce(t *testing.T) {
 	t.Parallel()
 
-	// Same non-blocking send as findItemIdxs WithOnFilter -> loadMore is buffered 1.
+	// trySignalLoadMore uses a buffered-1 channel -> duplicate sends coalesce.
 	ch := make(chan struct{}, 1)
-	send := func() {
-		select {
-		case ch <- struct{}{}:
-		default:
-		}
-	}
-	send()
-	send()
+	trySignalLoadMore(ch)
+	trySignalLoadMore(ch)
 
 	select {
 	case <-ch:

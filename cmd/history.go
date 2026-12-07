@@ -115,6 +115,18 @@ func init() {
 		false,
 		"Paste selected history item",
 	)
+	listHistoryCmd.Flags().IntP(
+		"matches",
+		"m",
+		config.DefaultMinSearchMatches,
+		"Minimum number of matches when doing fuzzy search",
+	)
+	listHistoryCmd.Flags().BoolP(
+		"wrap",
+		"w",
+		config.DefaultPreviewLineWrap,
+		"Soft-wrap long preview lines",
+	)
 
 	listHistoryCmd.SetHelpTemplate(ascii.Donut + "\n" + listHistoryCmd.HelpTemplate())
 	clearHistoryCmd.SetHelpTemplate(ascii.Thumbsup + "\n" + clearHistoryCmd.HelpTemplate())
@@ -122,7 +134,13 @@ func init() {
 	rootCmd.AddCommand(listHistoryCmd)
 	rootCmd.AddCommand(clearHistoryCmd)
 
-	if err := viper.BindPFlag("limit", listHistoryCmd.Flags().Lookup("limit")); err != nil {
+	if err := viper.BindPFlag(config.Limit, listHistoryCmd.Flags().Lookup("limit")); err != nil {
+		log.Fatal(err)
+	}
+	if err := viper.BindPFlag(config.MinSearchMatches, listHistoryCmd.Flags().Lookup("matches")); err != nil {
+		log.Fatal(err)
+	}
+	if err := viper.BindPFlag(config.PreviewLineWrap, listHistoryCmd.Flags().Lookup("wrap")); err != nil {
 		log.Fatal(err)
 	}
 }

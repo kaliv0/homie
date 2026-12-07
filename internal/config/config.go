@@ -78,7 +78,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault(PromptPosition, DefaultPromptPosition)
 	v.SetDefault(PreviewWidthPercent, DefaultPreviewWidthPercent)
 	v.SetDefault(PreviewMaxLines, DefaultPreviewMaxLines)
-	v.SetDefault(PreviewLineWrap, false)
+	v.SetDefault(PreviewLineWrap, DefaultPreviewLineWrap)
 	v.SetDefault(ExactMatchOnly, true)
 }
 

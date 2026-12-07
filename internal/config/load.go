@@ -11,14 +11,15 @@ import (
 const (
 	DefaultLimit = 20
 
-	DefaultTTL       = 0
-	DefaultKeep      = 20
-	DefaultThreshold = 500
-
 	DefaultPromptPosition      = "top"
 	DefaultMinSearchMatches    = 1
 	DefaultPreviewWidthPercent = 50
 	DefaultPreviewMaxLines     = 0
+	DefaultPreviewLineWrap     = false
+
+	DefaultTTL       = 0
+	DefaultKeep      = 20
+	DefaultThreshold = 500
 )
 
 // Config holds resolved homie settings after load and normalize.

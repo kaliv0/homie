@@ -14,9 +14,11 @@ homie history [flags]
 ### Options
 
 ```
-  -h, --help        help for history
-  -l, --limit int   Limit the number of clipboard history items displayed (default 20)
-  -p, --paste       Paste selected history item
+  -h, --help          help for history
+  -l, --limit int     Limit the number of clipboard history items displayed (default 20)
+  -m, --matches int   Minimum number of matches when doing fuzzy search (default 1)
+  -p, --paste         Paste selected history item
+  -w, --wrap          Soft-wrap long preview lines
 ```
 
 ### SEE ALSO

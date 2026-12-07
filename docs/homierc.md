@@ -5,7 +5,7 @@ Optional YAML configuration for homie.
 ### Synopsis
 
 Place the file at `~/.homierc`. A missing file is fine — defaults are used.
-`homie history --limit` overrides `limit` from this file. `--paste` is CLI-only.
+`homie history --limit`, `--matches`, and `--wrap` override `limit`, `min_search_matches`, and `preview_line_wrap` from this file. `--paste` is CLI-only.
 
 Example: [examples/.homierc](../examples/.homierc)
 
@@ -33,6 +33,7 @@ Related paths (not set in `.homierc`):
   preview_width_percent  int     preview pane width percent, 1-99 (default 50)
   exact_match_only       bool    contiguous substring match; set false for fuzzy (default true)
   preview_max_lines      int     preview line cap; 0 = unlimited (default 0)
+  preview_line_wrap      bool    soft-wrap long preview lines (default false)
 ```
 
 On daemon start, entries older than `ttl` days are removed if `ttl > 0` - otherwise the oldest entries are trimmed when count exceeds `threshold`, preserving at most `keep` rows.

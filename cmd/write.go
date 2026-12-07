@@ -15,7 +15,7 @@ import (
 var writeCmd = &cobra.Command{
 	Use:    "write",
 	Hidden: true,
-	RunE: func(cmd *cobra.Command, _ []string) error {
+	RunE: func(_ *cobra.Command, _ []string) error {
 		data, err := io.ReadAll(os.Stdin)
 		if err != nil {
 			return fmt.Errorf("failed to read stdin: %w", err)

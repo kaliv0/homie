@@ -1,10 +1,10 @@
-GOLANGCI_VERSION ?= v2.13.2
+GOLANGCI_VERSION ?= v2.15.0
 
 .PHONY: help mod-verify vet lint staticcheck build test test-race all
 
 help:
 	@echo "Targets:"
-	@echo "  mod-verify   go mod verify"
+	@echo "  tidy         go mod tidy"
 	@echo "  vet          go vet ./..."
 	@echo "  lint         golangci-lint via go run ($(GOLANGCI_VERSION))"
 	@echo "  staticcheck  staticcheck ./..."
@@ -13,8 +13,8 @@ help:
 	@echo "  test-race    go test -race ./..."
 	@echo "  all          mod-verify, lint, build, test-race"
 
-mod-verify:
-	go mod verify
+tidy:
+	go mod tidy
 
 vet:
 	go vet ./...
@@ -34,4 +34,4 @@ test:
 test-race:
 	go test -race ./...
 
-all: mod-verify lint build test
+all: tidy lint build test-race

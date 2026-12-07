@@ -23,7 +23,7 @@ var (
 		Long: `List clipboard history
   Use <tab> to pin and select multiple entries`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			output, err := fetchDisplayHistory(cfg.Limit)
+			output, err := fetchDisplayHistory(cfg)
 			if err != nil {
 				return err
 			}
@@ -51,7 +51,7 @@ var (
 		Use:                   "clear",
 		Short:                 "Clear clipboard history",
 		DisableFlagsInUseLine: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			db, err := openDB()
 			if err != nil {
 				return err
@@ -63,13 +63,21 @@ var (
 	}
 )
 
-func fetchDisplayHistory(limit int) (string, error) {
+func fetchDisplayHistory(cfg *config.Config) (string, error) {
 	db, err := openDB()
 	if err != nil {
 		return "", err
 	}
 	defer closeDB(db)
-	return finder.ListHistory(db, limit)
+	return finder.ListHistory(db, finder.ListOptions{
+		PromptPosition:      cfg.PromptPosition,
+		Limit:               cfg.Limit,
+		MinSearchMatches:    cfg.MinSearchMatches,
+		PreviewWidthPercent: cfg.PreviewWidthPercent,
+		PreviewMaxLines:     cfg.PreviewMaxLines,
+		ExactMatchOnly:      cfg.ExactMatchOnly,
+		PreviewLineWrap:     cfg.PreviewLineWrap,
+	})
 }
 
 func pasteText(text string) error {
@@ -107,6 +115,18 @@ func init() {
 		false,
 		"Paste selected history item",
 	)
+	listHistoryCmd.Flags().IntP(
+		"matches",
+		"m",
+		config.DefaultMinSearchMatches,
+		"Minimum number of matches when doing fuzzy search",
+	)
+	listHistoryCmd.Flags().BoolP(
+		"wrap",
+		"w",
+		config.DefaultPreviewLineWrap,
+		"Soft-wrap long preview lines",
+	)
 
 	listHistoryCmd.SetHelpTemplate(ascii.Donut + "\n" + listHistoryCmd.HelpTemplate())
 	clearHistoryCmd.SetHelpTemplate(ascii.Thumbsup + "\n" + clearHistoryCmd.HelpTemplate())
@@ -114,7 +134,13 @@ func init() {
 	rootCmd.AddCommand(listHistoryCmd)
 	rootCmd.AddCommand(clearHistoryCmd)
 
-	if err := viper.BindPFlag("limit", listHistoryCmd.Flags().Lookup("limit")); err != nil {
+	if err := viper.BindPFlag(config.Limit, listHistoryCmd.Flags().Lookup("limit")); err != nil {
+		log.Fatal(err)
+	}
+	if err := viper.BindPFlag(config.MinSearchMatches, listHistoryCmd.Flags().Lookup("matches")); err != nil {
+		log.Fatal(err)
+	}
+	if err := viper.BindPFlag(config.PreviewLineWrap, listHistoryCmd.Flags().Lookup("wrap")); err != nil {
 		log.Fatal(err)
 	}
 }

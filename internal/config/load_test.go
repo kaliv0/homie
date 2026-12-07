@@ -53,6 +53,31 @@ func assertNormalized(t *testing.T, got, want Config) {
 	}
 }
 
+func assertFinderNormalized(t *testing.T, got, want Config) {
+	t.Helper()
+	if got.MinSearchMatches != want.MinSearchMatches ||
+		got.PromptPosition != want.PromptPosition ||
+		got.PreviewWidthPercent != want.PreviewWidthPercent ||
+		got.ExactMatchOnly != want.ExactMatchOnly ||
+		got.PreviewMaxLines != want.PreviewMaxLines ||
+		got.PreviewLineWrap != want.PreviewLineWrap {
+		t.Fatalf("got min=%d pos=%q width=%d exact=%v maxLines=%d wrap=%v, want min=%d pos=%q width=%d exact=%v maxLines=%d wrap=%v",
+			got.MinSearchMatches, got.PromptPosition, got.PreviewWidthPercent, got.ExactMatchOnly, got.PreviewMaxLines, got.PreviewLineWrap,
+			want.MinSearchMatches, want.PromptPosition, want.PreviewWidthPercent, want.ExactMatchOnly, want.PreviewMaxLines, want.PreviewLineWrap)
+	}
+}
+
+func defaultFinderConfig() Config {
+	return Config{
+		MinSearchMatches:    DefaultMinSearchMatches,
+		PromptPosition:      DefaultPromptPosition,
+		PreviewWidthPercent: DefaultPreviewWidthPercent,
+		ExactMatchOnly:      false,
+		PreviewMaxLines:     DefaultPreviewMaxLines,
+		PreviewLineWrap:     DefaultPreviewLineWrap,
+	}
+}
+
 func TestConfig_normalize(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -85,6 +110,116 @@ func TestConfig_normalize(t *testing.T) {
 	}
 }
 
+func TestConfig_normalize_finder(t *testing.T) {
+	tests := []struct {
+		name   string
+		before Config
+		want   Config
+	}{
+		{
+			name:   "defaults when empty",
+			before: Config{},
+			want:   defaultFinderConfig(),
+		},
+		{
+			name: "keeps valid finder values",
+			before: Config{
+				MinSearchMatches:    3,
+				PromptPosition:      PromptTop,
+				PreviewWidthPercent: 30,
+				ExactMatchOnly:      true,
+				PreviewMaxLines:     12,
+				PreviewLineWrap:     true,
+			},
+			want: Config{
+				MinSearchMatches:    3,
+				PromptPosition:      PromptTop,
+				PreviewWidthPercent: 30,
+				ExactMatchOnly:      true,
+				PreviewMaxLines:     12,
+				PreviewLineWrap:     true,
+			},
+		},
+		{
+			name:   "min search matches below one",
+			before: Config{MinSearchMatches: 0, PromptPosition: PromptBottom, PreviewWidthPercent: 50},
+			want: Config{
+				MinSearchMatches:    DefaultMinSearchMatches,
+				PromptPosition:      PromptBottom,
+				PreviewWidthPercent: 50,
+			},
+		},
+		{
+			name:   "min search matches negative",
+			before: Config{MinSearchMatches: -5, PromptPosition: PromptBottom, PreviewWidthPercent: 50},
+			want: Config{
+				MinSearchMatches:    DefaultMinSearchMatches,
+				PromptPosition:      PromptBottom,
+				PreviewWidthPercent: 50,
+			},
+		},
+		{
+			name:   "preview width zero",
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: 0},
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      PromptBottom,
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+			},
+		},
+		{
+			name:   "preview width negative",
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: -10},
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      PromptBottom,
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+			},
+		},
+		{
+			name:   "preview width over 99",
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: 100},
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      PromptBottom,
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+			},
+		},
+		{
+			name:   "prompt position case and trim",
+			before: Config{MinSearchMatches: 1, PromptPosition: "  TOP ", PreviewWidthPercent: 50},
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      PromptTop,
+				PreviewWidthPercent: 50,
+			},
+		},
+		{
+			name:   "prompt position invalid",
+			before: Config{MinSearchMatches: 1, PromptPosition: "side", PreviewWidthPercent: 50},
+			want:   defaultFinderConfig(),
+		},
+		{
+			name:   "preview max lines negative",
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: 50, PreviewMaxLines: -3},
+			want: Config{
+				MinSearchMatches:    1,
+				PromptPosition:      PromptBottom,
+				PreviewWidthPercent: 50,
+				PreviewMaxLines:     DefaultPreviewMaxLines,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := tt.before
+			c.normalize()
+			assertFinderNormalized(t, c, tt.want)
+		})
+	}
+}
+
 func TestConfig_normalize_warnings(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -95,12 +230,16 @@ func TestConfig_normalize_warnings(t *testing.T) {
 	}{
 		{
 			name:      "silent when not verbose",
-			before:    Config{Keep: -1, TTL: -1, Threshold: -1, Limit: -1},
+			before:    Config{Keep: -1, TTL: -1, Threshold: -1, Limit: -1, MinSearchMatches: 0, PreviewWidthPercent: 0},
 			wantEmpty: true,
 		},
 		{
-			name:      "silent for zero ttl when verbose",
-			before:    Config{Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit},
+			name: "silent for zero ttl when verbose",
+			before: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent,
+			},
 			verbose:   true,
 			wantEmpty: true,
 		},
@@ -109,6 +248,15 @@ func TestConfig_normalize_warnings(t *testing.T) {
 			before:  Config{Keep: -2, TTL: -2, Threshold: -3, Limit: -4},
 			verbose: true,
 			wantSub: []string{"keep", "ttl", "threshold", "limit"},
+		},
+		{
+			name: "warns finder clamps when verbose",
+			before: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: 0, PromptPosition: "side", PreviewWidthPercent: 0, PreviewMaxLines: -1,
+			},
+			verbose: true,
+			wantSub: []string{"min_search_matches", "prompt_position", "preview_width_percent", "preview_max_lines"},
 		},
 	}
 
@@ -148,42 +296,104 @@ func TestParse(t *testing.T) {
 	}{
 		{
 			name: "defaults from empty viper",
-			want: Config{Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit},
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				PreviewMaxLines: DefaultPreviewMaxLines, PreviewLineWrap: DefaultPreviewLineWrap,
+			},
 		},
 		{
 			name: "valid config",
 			yaml: "keep: 15\nttl: 7\nlimit: 8\n",
-			want: Config{Keep: 15, TTL: 7, Limit: 8, Threshold: DefaultThreshold},
+			want: Config{
+				Keep: 15, TTL: 7, Limit: 8, Threshold: DefaultThreshold,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			},
 		},
 		{
 			name: "limit does not set keep",
 			yaml: "limit: 99\nkeep: 10\n",
-			want: Config{Keep: 10, Limit: 99, Threshold: DefaultThreshold},
+			want: Config{
+				Keep: 10, Limit: 99, Threshold: DefaultThreshold,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			},
 		},
 		{
 			name: "limit alone does not set keep",
 			yaml: "limit: 99\n",
-			want: Config{Keep: DefaultKeep, Limit: 99, Threshold: DefaultThreshold},
+			want: Config{
+				Keep: DefaultKeep, Limit: 99, Threshold: DefaultThreshold,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			},
 		},
 		{
 			name: "preserves explicit zeros",
 			yaml: "keep: 0\nthreshold: 0\nlimit: 0\n",
-			want: Config{Keep: 0, Threshold: 0, Limit: 0},
+			want: Config{
+				Keep: 0, Threshold: 0, Limit: 0,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			},
 		},
 		{
 			name: "preserves zero keep only",
 			yaml: "keep: 0\n",
-			want: Config{Keep: 0, Threshold: DefaultThreshold, Limit: DefaultLimit},
+			want: Config{
+				Keep: 0, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			},
 		},
 		{
 			name: "preserves zero threshold only",
 			yaml: "threshold: 0\n",
-			want: Config{Keep: DefaultKeep, Threshold: 0, Limit: DefaultLimit},
+			want: Config{
+				Keep: DefaultKeep, Threshold: 0, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			},
 		},
 		{
 			name: "ignores unknown tool key",
 			yaml: "tool: xclip\n",
-			want: Config{Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit},
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			},
+		},
+		{
+			name: "finder keys",
+			yaml: "min_search_matches: 4\nprompt_position: top\npreview_width_percent: 40\nexact_match_only: true\npreview_max_lines: 8\npreview_line_wrap: true\n",
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: 4, PromptPosition: PromptTop, PreviewWidthPercent: 40,
+				ExactMatchOnly: true, PreviewMaxLines: 8, PreviewLineWrap: true,
+			},
+		},
+		{
+			name: "exact match only false",
+			yaml: "exact_match_only: false\n",
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: false,
+				PreviewMaxLines: DefaultPreviewMaxLines,
+			},
+		},
+		{
+			name: "finder clamps from yaml",
+			yaml: "min_search_matches: 0\nprompt_position: SIDE\npreview_width_percent: 0\npreview_max_lines: -2\n",
+			want: Config{
+				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
+				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+				PreviewMaxLines: DefaultPreviewMaxLines,
+			},
 		},
 	}
 
@@ -191,6 +401,7 @@ func TestParse(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := Parse(viperFromYAML(t, tt.yaml))
 			assertNormalized(t, *cfg, tt.want)
+			assertFinderNormalized(t, *cfg, tt.want)
 		})
 	}
 

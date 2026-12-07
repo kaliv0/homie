@@ -11,6 +11,7 @@ import (
 
 	"github.com/kaliv0/homie/assets/ascii"
 	"github.com/kaliv0/homie/internal/config"
+	"github.com/kaliv0/homie/internal/daemon"
 	"github.com/kaliv0/homie/internal/log"
 )
 
@@ -33,11 +34,11 @@ var rootCmd = &cobra.Command{
 	Short:         "Terminal-based clipboard manager",
 	SilenceErrors: true,
 	SilenceUsage:  true,
-	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+	PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 		switch runtime.GOOS {
 		case "linux", "darwin":
 		default:
-			return fmt.Errorf("homie requires Linux or macOS (running on %s)", runtime.GOOS)
+			return daemon.ErrUnsupportedPlatform
 		}
 
 		if err := config.ReadConfig(); err != nil {

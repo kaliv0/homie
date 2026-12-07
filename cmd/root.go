@@ -34,7 +34,7 @@ var rootCmd = &cobra.Command{
 	Short:         "Terminal-based clipboard manager",
 	SilenceErrors: true,
 	SilenceUsage:  true,
-	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+	PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
 		switch runtime.GOOS {
 		case "linux", "darwin":
 		default:

@@ -51,7 +51,7 @@ var (
 		Use:                   "clear",
 		Short:                 "Clear clipboard history",
 		DisableFlagsInUseLine: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			db, err := openDB()
 			if err != nil {
 				return err

@@ -121,7 +121,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 	var hidePreview atomic.Bool
 
 	findOpts := []fzfx.Option{
-		fzfx.WithPreviewWindow(func(i, width, height int) string {
+		fzfx.WithPreviewWindow(func(i, _, _ int) string {
 			if i == -1 || hidePreview.Load() {
 				return ""
 			}

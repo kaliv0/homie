@@ -73,7 +73,7 @@ var (
 		Use:                   "stop",
 		Short:                 "Stop clipboard manager",
 		DisableFlagsInUseLine: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			if err := daemon.Stop(cfg); err != nil {
 				return err
 			}
@@ -88,7 +88,7 @@ var (
 		Use:                   "status",
 		Short:                 "Show clipboard manager daemon status",
 		DisableFlagsInUseLine: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			running, pid, err := daemon.Status(cfg)
 			if err != nil {
 				return err

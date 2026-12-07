@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	fzfx "github.com/kaliv0/go-fzfx"
+	"github.com/kaliv0/go-fzfx"
 
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
@@ -34,7 +34,7 @@ type session struct {
 	history []storage.ClipboardItem
 }
 
-// browseNearEnd is how close the cursor must be to the last matched row to fetch another page.
+// browseNearEnd is how close the cursor must be to the last matched row on overscroll to fetch another page.
 const browseNearEnd = 1
 
 // ListHistory loads clipboard history and presents a fuzzy finder.
@@ -145,8 +145,8 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 				trySignalLoadMore(loadMore)
 			}
 		}),
-		fzfx.WithOnCursor(func(query string, cursorIndex, matchCount int) {
-			if shouldLoadMoreBrowse(query, cursorIndex, matchCount, int(loaded.Load()), total, browseNearEnd) {
+		fzfx.WithOnCursor(func(query string, cursorIndex, matchCount int, moved bool) {
+			if shouldLoadMoreBrowse(query, cursorIndex, matchCount, int(loaded.Load()), total, browseNearEnd, moved) {
 				trySignalLoadMore(loadMore)
 			}
 		}),
@@ -195,10 +195,9 @@ func shouldLoadMore(query string, matchCount, minMatches, loaded, total int) boo
 	return loaded < total
 }
 
-// shouldLoadMoreBrowse reports whether another DB page should be fetched while browsing.
-// Empty query and cursor near the end of the loaded list -> fetch.
-func shouldLoadMoreBrowse(query string, cursorIndex, matchCount, loaded, total, nearEnd int) bool {
-	if query != "" || loaded >= total || matchCount == 0 {
+// shouldLoadMoreBrowse reports whether another DB page should be fetched while browsing
+func shouldLoadMoreBrowse(query string, cursorIndex, matchCount, loaded, total, nearEnd int, moved bool) bool {
+	if moved || query != "" || loaded >= total || matchCount == 0 {
 		return false
 	}
 	if nearEnd < 1 {

@@ -177,21 +177,23 @@ func TestShouldLoadMoreBrowse(t *testing.T) {
 		loaded      int
 		total       int
 		nearEnd     int
+		moved       bool
 		want        bool
 	}{
-		{name: "empty near end", query: "", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, want: true},
-		{name: "non empty query", query: "foo", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, want: false},
-		{name: "loaded at total", query: "", cursorIndex: 9, matchCount: 10, loaded: 100, total: 100, nearEnd: 1, want: false},
-		{name: "far from end", query: "", cursorIndex: 0, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, want: false},
-		{name: "zero matches", query: "", cursorIndex: 0, matchCount: 0, loaded: 10, total: 100, nearEnd: 1, want: false},
-		{name: "nearEnd clamp", query: "", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 0, want: true},
-		{name: "nearEnd larger than matchCount", query: "", cursorIndex: 0, matchCount: 3, loaded: 3, total: 100, nearEnd: 10, want: true},
+		{name: "overscroll at end", query: "", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, moved: false, want: true},
+		{name: "land on last row", query: "", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, moved: true, want: false},
+		{name: "non empty query", query: "foo", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, moved: false, want: false},
+		{name: "loaded at total", query: "", cursorIndex: 9, matchCount: 10, loaded: 100, total: 100, nearEnd: 1, moved: false, want: false},
+		{name: "far from end", query: "", cursorIndex: 0, matchCount: 10, loaded: 10, total: 100, nearEnd: 1, moved: false, want: false},
+		{name: "zero matches", query: "", cursorIndex: 0, matchCount: 0, loaded: 10, total: 100, nearEnd: 1, moved: false, want: false},
+		{name: "nearEnd clamp", query: "", cursorIndex: 9, matchCount: 10, loaded: 10, total: 100, nearEnd: 0, moved: false, want: true},
+		{name: "nearEnd larger than matchCount", query: "", cursorIndex: 0, matchCount: 3, loaded: 3, total: 100, nearEnd: 10, moved: false, want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got := shouldLoadMoreBrowse(tt.query, tt.cursorIndex, tt.matchCount, tt.loaded, tt.total, tt.nearEnd)
+			got := shouldLoadMoreBrowse(tt.query, tt.cursorIndex, tt.matchCount, tt.loaded, tt.total, tt.nearEnd, tt.moved)
 			if got != tt.want {
 				t.Errorf("shouldLoadMoreBrowse(...) = %v, want %v", got, tt.want)
 			}

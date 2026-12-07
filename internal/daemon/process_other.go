@@ -5,5 +5,5 @@ package daemon
 import "fmt"
 
 func processArgs(pid int) ([]string, error) {
-	return nil, fmt.Errorf("process identity check unsupported on this OS (pid %d)", pid)
+	return nil, fmt.Errorf("process identity check (pid %d): %w", pid, ErrUnsupportedPlatform)
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,6 +27,12 @@ const (
 
 // ErrAlreadyRunning is returned when another daemon holds the pidfile lock.
 var ErrAlreadyRunning = errors.New("daemon already running")
+
+// ErrUnsupportedPlatform is returned when Homie runs on an unsupported OS.
+var ErrUnsupportedPlatform = fmt.Errorf(
+	"homie requires Linux or macOS (running on %s)",
+	runtime.GOOS,
+)
 
 // Lock holds the pidfile open with an exclusive flock for the daemon lifetime.
 type Lock struct {

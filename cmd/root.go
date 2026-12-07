@@ -11,6 +11,7 @@ import (
 
 	"github.com/kaliv0/homie/assets/ascii"
 	"github.com/kaliv0/homie/internal/config"
+	"github.com/kaliv0/homie/internal/daemon"
 	"github.com/kaliv0/homie/internal/log"
 )
 
@@ -37,7 +38,7 @@ var rootCmd = &cobra.Command{
 		switch runtime.GOOS {
 		case "linux", "darwin":
 		default:
-			return fmt.Errorf("homie requires Linux or macOS (running on %s)", runtime.GOOS)
+			return daemon.ErrUnsupportedPlatform
 		}
 
 		if err := config.ReadConfig(); err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/kaliv0/go-fzfx"
 
+	"github.com/kaliv0/homie/internal/config"
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
 )
@@ -152,7 +153,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		}),
 	}
 
-	if opts.PromptPosition == "top" {
+	if opts.PromptPosition == config.PromptTop {
 		findOpts = append(findOpts, fzfx.WithPromptPosition(fzfx.PromptPositionTop))
 	} else {
 		findOpts = append(findOpts, fzfx.WithPromptPosition(fzfx.PromptPositionBottom))

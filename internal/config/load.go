@@ -9,9 +9,14 @@ import (
 )
 
 const (
+	PromptTop    = "top"
+	PromptBottom = "bottom"
+)
+
+const (
 	DefaultLimit = 20
 
-	DefaultPromptPosition      = "top"
+	DefaultPromptPosition      = PromptTop
 	DefaultMinSearchMatches    = 1
 	DefaultPreviewWidthPercent = 50
 	DefaultPreviewMaxLines     = 0
@@ -95,7 +100,7 @@ func (c *Config) normalize() {
 	}
 
 	pos := strings.ToLower(strings.TrimSpace(c.PromptPosition))
-	if pos != "top" && pos != "bottom" {
+	if pos != PromptTop && pos != PromptBottom {
 		if c.PromptPosition != "" {
 			warn("%s %q invalid, using %q\n", PromptPosition, c.PromptPosition, DefaultPromptPosition)
 		}

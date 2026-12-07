@@ -125,7 +125,7 @@ func TestConfig_normalize_finder(t *testing.T) {
 			name: "keeps valid finder values",
 			before: Config{
 				MinSearchMatches:    3,
-				PromptPosition:      "top",
+				PromptPosition:      PromptTop,
 				PreviewWidthPercent: 30,
 				ExactMatchOnly:      true,
 				PreviewMaxLines:     12,
@@ -133,7 +133,7 @@ func TestConfig_normalize_finder(t *testing.T) {
 			},
 			want: Config{
 				MinSearchMatches:    3,
-				PromptPosition:      "top",
+				PromptPosition:      PromptTop,
 				PreviewWidthPercent: 30,
 				ExactMatchOnly:      true,
 				PreviewMaxLines:     12,
@@ -142,46 +142,46 @@ func TestConfig_normalize_finder(t *testing.T) {
 		},
 		{
 			name:   "min search matches below one",
-			before: Config{MinSearchMatches: 0, PromptPosition: "bottom", PreviewWidthPercent: 50},
+			before: Config{MinSearchMatches: 0, PromptPosition: PromptBottom, PreviewWidthPercent: 50},
 			want: Config{
 				MinSearchMatches:    DefaultMinSearchMatches,
-				PromptPosition:      "bottom",
+				PromptPosition:      PromptBottom,
 				PreviewWidthPercent: 50,
 			},
 		},
 		{
 			name:   "min search matches negative",
-			before: Config{MinSearchMatches: -5, PromptPosition: "bottom", PreviewWidthPercent: 50},
+			before: Config{MinSearchMatches: -5, PromptPosition: PromptBottom, PreviewWidthPercent: 50},
 			want: Config{
 				MinSearchMatches:    DefaultMinSearchMatches,
-				PromptPosition:      "bottom",
+				PromptPosition:      PromptBottom,
 				PreviewWidthPercent: 50,
 			},
 		},
 		{
 			name:   "preview width zero",
-			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: 0},
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: 0},
 			want: Config{
 				MinSearchMatches:    1,
-				PromptPosition:      "bottom",
+				PromptPosition:      PromptBottom,
 				PreviewWidthPercent: DefaultPreviewWidthPercent,
 			},
 		},
 		{
 			name:   "preview width negative",
-			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: -10},
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: -10},
 			want: Config{
 				MinSearchMatches:    1,
-				PromptPosition:      "bottom",
+				PromptPosition:      PromptBottom,
 				PreviewWidthPercent: DefaultPreviewWidthPercent,
 			},
 		},
 		{
 			name:   "preview width over 99",
-			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: 100},
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: 100},
 			want: Config{
 				MinSearchMatches:    1,
-				PromptPosition:      "bottom",
+				PromptPosition:      PromptBottom,
 				PreviewWidthPercent: DefaultPreviewWidthPercent,
 			},
 		},
@@ -190,7 +190,7 @@ func TestConfig_normalize_finder(t *testing.T) {
 			before: Config{MinSearchMatches: 1, PromptPosition: "  TOP ", PreviewWidthPercent: 50},
 			want: Config{
 				MinSearchMatches:    1,
-				PromptPosition:      "top",
+				PromptPosition:      PromptTop,
 				PreviewWidthPercent: 50,
 			},
 		},
@@ -201,10 +201,10 @@ func TestConfig_normalize_finder(t *testing.T) {
 		},
 		{
 			name:   "preview max lines negative",
-			before: Config{MinSearchMatches: 1, PromptPosition: "bottom", PreviewWidthPercent: 50, PreviewMaxLines: -3},
+			before: Config{MinSearchMatches: 1, PromptPosition: PromptBottom, PreviewWidthPercent: 50, PreviewMaxLines: -3},
 			want: Config{
 				MinSearchMatches:    1,
-				PromptPosition:      "bottom",
+				PromptPosition:      PromptBottom,
 				PreviewWidthPercent: 50,
 				PreviewMaxLines:     DefaultPreviewMaxLines,
 			},
@@ -371,7 +371,7 @@ func TestParse(t *testing.T) {
 			yaml: "min_search_matches: 4\nprompt_position: top\npreview_width_percent: 40\nexact_match_only: true\npreview_max_lines: 8\npreview_line_wrap: true\n",
 			want: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
-				MinSearchMatches: 4, PromptPosition: "top", PreviewWidthPercent: 40,
+				MinSearchMatches: 4, PromptPosition: PromptTop, PreviewWidthPercent: 40,
 				ExactMatchOnly: true, PreviewMaxLines: 8, PreviewLineWrap: true,
 			},
 		},

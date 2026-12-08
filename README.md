@@ -118,9 +118,3 @@ Currently <i>homie</i> supports Linux (with X11 or Wayland) and macOS. Shell key
 <p align="center">
   <img src="https://github.com/kaliv0/homie/blob/main/assets/doh.gif?raw=true" width="300" alt="D'OH">
 </p>
-
----
-
-## Usage of LLMs
-
-<i>Homie</i>'s application code is written by hand. LLMs are used to maintain the test suite and optimize certain parts of the code base.

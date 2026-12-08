@@ -62,9 +62,9 @@ Deletes all items from the `homie.db` store
 
 ---
 
-## Demo
-
-https://github.com/user-attachments/assets/2852148e-135b-4e41-8c6e-5c52daa0c3a8
+<p align="center">
+  <img src="https://github.com/kaliv0/homie/blob/main/assets/homie-demo.png?raw=true" alt="Demo">
+</p>
 
 ---
 

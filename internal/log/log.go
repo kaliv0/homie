@@ -124,8 +124,8 @@ func Verbose() bool {
 	return defaultLogger.Verbose()
 }
 
-/* NB: Calldepth 2 skips the following wrappers -> Llongfile reports caller's file and line. */
 // Printf calls Printf on default logger.
+/* NB: Calldepth 2 skips the following wrappers -> Llongfile reports caller's file and line. */
 func Printf(format string, v ...any) {
 	_ = defaultLogger.Std().Output(calldepth, fmt.Sprintf(format, v...))
 }

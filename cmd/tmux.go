@@ -4,8 +4,9 @@ import (
 	_ "embed"
 	"os"
 
-	"github.com/kaliv0/homie/assets/ascii"
 	"github.com/spf13/cobra"
+
+	"github.com/kaliv0/homie/assets/ascii"
 )
 
 //go:embed scripts/tmux_config

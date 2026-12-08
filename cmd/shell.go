@@ -6,8 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/kaliv0/homie/assets/ascii"
 	"github.com/spf13/cobra"
+
+	"github.com/kaliv0/homie/assets/ascii"
 )
 
 var (

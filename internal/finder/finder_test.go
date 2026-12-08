@@ -220,4 +220,3 @@ func TestLoadMoreSignalCoalesce(t *testing.T) {
 	default:
 	}
 }
-

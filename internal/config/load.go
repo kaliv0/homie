@@ -19,7 +19,6 @@ const (
 	DefaultPromptPosition      = PromptTop
 	DefaultMinSearchMatches    = 1
 	DefaultPreviewWidthPercent = 50
-	DefaultPreviewMaxLines     = 0
 	DefaultPreviewLineWrap     = false
 
 	DefaultTTL       = 0
@@ -38,7 +37,6 @@ type Config struct {
 	Threshold           int
 	MinSearchMatches    int
 	PreviewWidthPercent int
-	PreviewMaxLines     int
 	Verbose             bool
 	ExactMatchOnly      bool
 	PreviewLineWrap     bool
@@ -56,7 +54,6 @@ func Parse(v *viper.Viper) *Config {
 		Threshold:           v.GetInt(Threshold),
 		MinSearchMatches:    v.GetInt(MinSearchMatches),
 		PreviewWidthPercent: v.GetInt(PreviewWidthPercent),
-		PreviewMaxLines:     v.GetInt(PreviewMaxLines),
 		Verbose:             v.GetBool(Verbose),
 		ExactMatchOnly:      v.GetBool(ExactMatchOnly),
 		PreviewLineWrap:     v.GetBool(PreviewLineWrap),
@@ -82,7 +79,6 @@ func (c *Config) normalize() {
 		{TTL, &c.TTL, DefaultTTL},
 		{Keep, &c.Keep, DefaultKeep},
 		{Threshold, &c.Threshold, DefaultThreshold},
-		{PreviewMaxLines, &c.PreviewMaxLines, DefaultPreviewMaxLines},
 	} {
 		if *n.val < 0 {
 			warn("%s %d is negative, using %d\n", n.name, *n.val, n.def)

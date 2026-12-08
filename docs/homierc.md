@@ -32,7 +32,6 @@ Related paths (not set in `.homierc`):
   prompt_position        string  prompt/header block: top or bottom (default top)
   preview_width_percent  int     preview pane width percent, 1-99 (default 50)
   exact_match_only       bool    contiguous substring match; set false for fuzzy (default true)
-  preview_max_lines      int     preview line cap; 0 = unlimited (default 0)
   preview_line_wrap      bool    soft-wrap long preview lines (default false)
 ```
 
@@ -41,7 +40,6 @@ On daemon start, entries older than `ttl` days are removed if `ttl > 0` - otherw
 Negative `keep`, `threshold`, `ttl`, or `limit` are normalized at startup.
 `min_search_matches` below 1 becomes 1. `preview_width_percent` outside 1-99 becomes 50.
 `prompt_position` is trimmed and lowercased; anything other than `top`/`bottom` becomes `bottom`.
-Negative `preview_max_lines` becomes 0.
 
 ### SEE ALSO
 

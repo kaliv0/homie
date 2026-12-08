@@ -26,7 +26,6 @@ const (
 	PromptPosition      = "prompt_position"
 	PreviewWidthPercent = "preview_width_percent"
 	ExactMatchOnly      = "exact_match_only"
-	PreviewMaxLines     = "preview_max_lines"
 	PreviewLineWrap     = "preview_line_wrap"
 )
 
@@ -77,7 +76,6 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault(MinSearchMatches, DefaultMinSearchMatches)
 	v.SetDefault(PromptPosition, DefaultPromptPosition)
 	v.SetDefault(PreviewWidthPercent, DefaultPreviewWidthPercent)
-	v.SetDefault(PreviewMaxLines, DefaultPreviewMaxLines)
 	v.SetDefault(PreviewLineWrap, DefaultPreviewLineWrap)
 	v.SetDefault(ExactMatchOnly, true)
 }

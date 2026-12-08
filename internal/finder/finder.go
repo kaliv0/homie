@@ -25,7 +25,6 @@ type ListOptions struct {
 	Limit               int
 	MinSearchMatches    int
 	PreviewWidthPercent int
-	PreviewMaxLines     int
 	ExactMatchOnly      bool
 	PreviewLineWrap     bool
 }
@@ -129,7 +128,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 			// WithHotReloadLock covers itemFunc only -> preview must RLock itself
 			s.mu.RLock()
 			defer s.mu.RUnlock()
-			return truncateLines(s.history[i].ClipText, opts.PreviewMaxLines)
+			return s.history[i].ClipText
 		}),
 
 		// reloads passed history slice automatically when items appended
@@ -137,7 +136,6 @@ func findItemIdxs(s *session, loadMore chan struct{}, loaded *atomic.Int64, tota
 		// configure UX
 		fzfx.WithBorderedLayout(),
 		fzfx.WithPreviewWidthPercent(opts.PreviewWidthPercent),
-		fzfx.WithPreviewMaxLines(opts.PreviewMaxLines),
 
 		fzfx.WithOnFilter(func(query string, matchCount int) {
 			more := shouldLoadMore(query, matchCount, opts.MinSearchMatches, int(loaded.Load()), total)
@@ -205,17 +203,4 @@ func shouldLoadMoreBrowse(query string, cursorIndex, matchCount, loaded, total, 
 		nearEnd = 1
 	}
 	return cursorIndex >= matchCount-nearEnd
-}
-
-// truncateLines keeps at most max lines. max == 0 leaves s unchanged.
-// When cut, appends a trailing "..." line.
-func truncateLines(s string, max int) string {
-	if max == 0 {
-		return s
-	}
-	lines := strings.Split(s, "\n")
-	if len(lines) <= max {
-		return s
-	}
-	return strings.Join(lines[:max], "\n") + "\n..."
 }

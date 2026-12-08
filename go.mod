@@ -6,7 +6,7 @@ toolchain go1.27.4
 
 require (
 	github.com/jmoiron/sqlx v1.4.0
-	github.com/kaliv0/go-fzfx v1.1.0
+	github.com/kaliv0/go-fzfx v1.2.0
 	github.com/mattn/go-sqlite3 v1.14.53
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0

@@ -14,6 +14,7 @@ const (
 )
 
 const logPrefix = "D'OH: "
+const errPrefix = "homie: "
 const calldepth = 2
 
 // Logger wraps stdlib logger with concurrency-safe config and optional append-only log file.
@@ -41,7 +42,7 @@ func (l *Logger) Configure(isVerbose bool, filePath string) {
 	if filePath != l.logPath {
 		oldPath := l.logPath
 		if err := l.closeFile(); err != nil {
-			fmt.Fprintf(os.Stderr, "homie: close log file %q: %v\n", oldPath, err)
+			_, _ = fmt.Fprintf(os.Stderr, "%sclose log file %q: %v\n", errPrefix, oldPath, err)
 		}
 		l.openFile(filePath)
 	}
@@ -95,7 +96,7 @@ func (l *Logger) openFile(path string) {
 	}
 	f, err := os.OpenFile(path, logFileFlags, logFilePerm)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "homie: open log file %q: %v\n", path, err)
+		_, _ = fmt.Fprintf(os.Stderr, "%sopen log file %q: %v\n", errPrefix, path, err)
 		return
 	}
 	l.logFile, l.logPath = f, path

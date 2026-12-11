@@ -12,7 +12,9 @@ import (
 	"github.com/kaliv0/homie/assets/ascii"
 	"github.com/kaliv0/homie/internal/clipboard"
 	"github.com/kaliv0/homie/internal/config"
+	"github.com/kaliv0/homie/internal/daemon"
 	"github.com/kaliv0/homie/internal/finder"
+	"github.com/kaliv0/homie/internal/ipc"
 	"github.com/kaliv0/homie/internal/log"
 )
 
@@ -23,6 +25,11 @@ var (
 		Long: `List clipboard history
   Use <tab> to pin and select multiple entries`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// the daemon writes the selection -> fail before the finder opens
+			if !daemon.SocketReady() {
+				return ipc.ErrDaemonUnavailable
+			}
+
 			output, err := fetchDisplayHistory(cfg)
 			if err != nil {
 				return err
@@ -31,7 +38,11 @@ var (
 				return nil
 			}
 
-			if err = clipboard.WriteSelection(cfg.SocketPath(), output); err != nil {
+			sockPath, err := config.SocketPath()
+			if err != nil {
+				return err
+			}
+			if err = clipboard.WriteSelection(sockPath, output); err != nil {
 				return err
 			}
 
@@ -39,7 +50,6 @@ var (
 			if err != nil {
 				return fmt.Errorf("failed to get 'paste' flag: %w", err)
 			}
-
 			if !shouldPaste {
 				return nil
 			}

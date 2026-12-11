@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kaliv0/homie/internal/clipboard"
+	"github.com/kaliv0/homie/internal/config"
 )
 
 // used as a workaround to enable copying inside tmux session
@@ -26,7 +27,11 @@ var writeCmd = &cobra.Command{
 			return nil
 		}
 		// daemon owns the selection and persists to the DB
-		return clipboard.WriteSelection(cfg.SocketPath(), text)
+		sockPath, err := config.SocketPath()
+		if err != nil {
+			return err
+		}
+		return clipboard.WriteSelection(sockPath, text)
 	},
 }
 

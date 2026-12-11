@@ -25,7 +25,6 @@ Related paths (not set in `.homierc`):
   keep                   int     rows kept after size-based cleanup (default 20)
   ttl                    int     keep history this many days; 0 disables ttl cleanup (default 0)
   threshold              int     max stored records for size-based cleanup (default 500)
-  pid_file               string  daemon pidfile path; supports ~ (default: XDG runtime dir)
   log_file               string  append logs here, mode 0600 (default "")
   verbose                bool    diagnostic messages (default false)
   min_search_matches     int     keep loading pages until this many matches (default 1)

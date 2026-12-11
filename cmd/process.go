@@ -25,7 +25,7 @@ var (
 		Short:                 "Start clipboard manager",
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			running, _, err := daemon.Status(cfg)
+			running, _, err := daemon.Status()
 			if err != nil {
 				return err
 			}
@@ -50,7 +50,7 @@ var (
 		Short:                 "Restart clipboard manager",
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := daemon.Stop(cfg); err != nil {
+			if err := daemon.Stop(); err != nil {
 				return err
 			}
 			if err := spawnDaemon(cmd); err != nil {
@@ -76,7 +76,7 @@ var (
 		Short:                 "Stop clipboard manager",
 		DisableFlagsInUseLine: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			if err := daemon.Stop(cfg); err != nil {
+			if err := daemon.Stop(); err != nil {
 				return err
 			}
 			if log.Verbose() {
@@ -91,11 +91,11 @@ var (
 		Short:                 "Show clipboard manager daemon status",
 		DisableFlagsInUseLine: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			running, pid, err := daemon.Status(cfg)
+			running, pid, err := daemon.Status()
 			if err != nil {
 				return err
 			}
-			if running && daemon.SocketReady(cfg) {
+			if running && daemon.SocketReady() {
 				fmt.Printf("running (pid %d)\n", pid)
 				return nil
 			}
@@ -110,11 +110,11 @@ var (
 )
 
 func spawnDaemon(cmd *cobra.Command) error {
-	return daemon.Start(cfg, cmd.Root().Name(), "run")
+	return daemon.Start(cmd.Root().Name(), "run")
 }
 
 func runProcess(cfg *config.Config) error {
-	lock, err := daemon.Acquire(cfg)
+	lock, err := daemon.Acquire()
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,10 @@ func runProcess(cfg *config.Config) error {
 	}
 
 	// Bind before cleanup -> homie start sees the socket in time.
-	sockPath := cfg.SocketPath()
+	sockPath, err := config.SocketPath()
+	if err != nil {
+		return err
+	}
 	ln, err := ipc.Listen(sockPath)
 	if err != nil {
 		return err

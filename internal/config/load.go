@@ -29,7 +29,6 @@ const (
 // Config holds resolved homie settings after load and normalize.
 type Config struct {
 	LogFile             string
-	PIDFile             string
 	PromptPosition      string
 	Limit               int
 	TTL                 int
@@ -46,7 +45,6 @@ type Config struct {
 func Parse(v *viper.Viper) *Config {
 	c := &Config{
 		LogFile:             v.GetString(LogFile),
-		PIDFile:             v.GetString(PIDFile),
 		PromptPosition:      v.GetString(PromptPosition),
 		Limit:               v.GetInt(Limit),
 		TTL:                 v.GetInt(TTL),

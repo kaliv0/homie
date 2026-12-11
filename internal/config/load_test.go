@@ -5,8 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -396,66 +394,4 @@ func TestParse(t *testing.T) {
 			t.Errorf("LogFile = %q, want %q", cfg.LogFile, want)
 		}
 	})
-
-	t.Run("expands pid file path", func(t *testing.T) {
-		cfg := Parse(viperFromYAML(t, "pid_file: ~/state/homie.pid\n"))
-		want := filepath.Join(tmpDir, "state", "homie.pid")
-		if cfg.PIDFile != want {
-			t.Errorf("PIDFile = %q, want %q", cfg.PIDFile, want)
-		}
-	})
-
-	t.Run("default pid file from XDG_RUNTIME_DIR", func(t *testing.T) {
-		t.Setenv("XDG_RUNTIME_DIR", filepath.Join(tmpDir, "runtime"))
-		cfg := Parse(viperFromYAML(t, ""))
-		want := filepath.Join(tmpDir, "runtime", pidFileName)
-		if cfg.PIDFile != want {
-			t.Errorf("PIDFile = %q, want %q", cfg.PIDFile, want)
-		}
-	})
-}
-
-func TestResolvePIDFileDefault_fallbacks(t *testing.T) {
-	t.Setenv("XDG_RUNTIME_DIR", "")
-
-	t.Run("linux without XDG_RUNTIME_DIR", func(t *testing.T) {
-		if runtime.GOOS != "linux" {
-			t.Skip("linux-only fallback")
-		}
-		cfg := Parse(viperFromYAML(t, ""))
-		want := filepath.Join(runDir, strconv.Itoa(os.Getuid()), pidFileName)
-		if cfg.PIDFile != want {
-			t.Fatalf("PIDFile = %q, want %q", cfg.PIDFile, want)
-		}
-	})
-
-	t.Run("darwin without XDG_RUNTIME_DIR", func(t *testing.T) {
-		if runtime.GOOS != "darwin" {
-			t.Skip("darwin-only fallback")
-		}
-		cfg := Parse(viperFromYAML(t, ""))
-		want := filepath.Join(os.TempDir(), pidFileName)
-		if cfg.PIDFile != want {
-			t.Fatalf("PIDFile = %q, want %q", cfg.PIDFile, want)
-		}
-	})
-}
-
-func TestSocketPath_nextToPIDFile(t *testing.T) {
-	cfg := &Config{PIDFile: "/run/user/1000/homie.pid"}
-	if got, want := cfg.SocketPath(), "/run/user/1000/homie.sock"; got != want {
-		t.Fatalf("SocketPath() = %q, want %q", got, want)
-	}
-}
-
-func TestPreparePIDFile_createsParentDir(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nested", "homie.pid")
-	cfg := Parse(viperFromYAML(t, "pid_file: "+path+"\n"))
-
-	if err := cfg.PreparePIDFile(); err != nil {
-		t.Fatalf("PreparePIDFile() failed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Dir(path)); err != nil {
-		t.Fatalf("expected parent directory to be created: %v", err)
-	}
 }

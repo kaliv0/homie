@@ -21,8 +21,8 @@ const (
 	pidFileFlags      = os.O_CREATE | os.O_RDWR
 	pidFilePerm       = 0o600
 	pollInterval      = 100 * time.Millisecond
-	daemonTimeout     = 3 * time.Second
 	socketDialTimeout = 100 * time.Millisecond
+	daemonTimeout     = 3 * time.Second
 	daemonArg         = "run"
 	daemonBase        = "homie"
 )
@@ -43,11 +43,11 @@ type Lock struct {
 }
 
 // Acquire opens the pidfile, takes an exclusive lock, and writes the current PID.
-func Acquire(cfg *config.Config) (*Lock, error) {
-	if err := cfg.PreparePIDFile(); err != nil {
+func Acquire() (*Lock, error) {
+	path, err := config.PIDPath()
+	if err != nil {
 		return nil, err
 	}
-	path := cfg.PIDFile
 
 	f, err := os.OpenFile(path, pidFileFlags, pidFilePerm)
 	if err != nil {
@@ -85,8 +85,11 @@ func (l *Lock) Release() error {
 }
 
 // Status reports whether a daemon holds the pidfile lock.
-func Status(cfg *config.Config) (bool, int, error) {
-	path := cfg.PIDFile
+func Status() (bool, int, error) {
+	path, err := config.PIDPath()
+	if err != nil {
+		return false, 0, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -117,8 +120,12 @@ func Status(cfg *config.Config) (bool, int, error) {
 
 // SocketReady reports whether something is accepting on the daemon IPC socket.
 // A leftover sock file with no listener is not ready.
-func SocketReady(cfg *config.Config) bool {
-	conn, err := net.DialTimeout("unix", cfg.SocketPath(), socketDialTimeout)
+func SocketReady() bool {
+	sockPath, err := config.SocketPath()
+	if err != nil {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", sockPath, socketDialTimeout)
 	if err != nil {
 		return false
 	}
@@ -127,8 +134,8 @@ func SocketReady(cfg *config.Config) bool {
 }
 
 // Stop sends SIGTERM to the running daemon and waits until it releases the pidfile lock.
-func Stop(cfg *config.Config) error {
-	running, pid, err := Status(cfg)
+func Stop() error {
+	running, pid, err := Status()
 	if err != nil {
 		return err
 	}
@@ -144,11 +151,11 @@ func Stop(cfg *config.Config) error {
 			return err
 		}
 	}
-	return waitUntilStopped(cfg)
+	return waitUntilStopped()
 }
 
 // Start spawns binary args in a new session and waits until the daemon is ready.
-func Start(cfg *config.Config, binary string, args ...string) error {
+func Start(binary string, args ...string) error {
 	cmd := exec.Command(binary, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -159,24 +166,24 @@ func Start(cfg *config.Config, binary string, args ...string) error {
 			log.Printf("failed to release daemon process: %v\n", err)
 		}
 	}()
-	return waitUntilRunning(cfg)
+	return waitUntilRunning()
 }
 
-func waitUntilStopped(cfg *config.Config) error {
+func waitUntilStopped() error {
 	return waitUntil("stop", func() (bool, error) {
-		running, _, err := Status(cfg)
+		running, _, err := Status()
 		return !running, err
 	})
 }
 
-func waitUntilRunning(cfg *config.Config) error {
+func waitUntilRunning() error {
 	// Need the socket too: pidfile is locked before Listen.
 	return waitUntil("start", func() (bool, error) {
-		running, _, err := Status(cfg)
+		running, _, err := Status()
 		if err != nil || !running {
 			return false, err
 		}
-		return SocketReady(cfg), nil
+		return SocketReady(), nil
 	})
 }
 

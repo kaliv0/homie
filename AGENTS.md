@@ -56,7 +56,7 @@ Multi-select in the history UI: Tab pins items; confirmed selection is joined wi
 |-------|----------|
 | Config | `~/.homierc` (YAML; optional — defaults apply if missing) |
 | Database | `$XDG_CONFIG_HOME/homie/homie.db` or `~/.config/homie/homie.db` |
-| PID file | `$XDG_RUNTIME_DIR/homie.pid` (Linux fallback `/run/user/$UID/`, macOS `$TMPDIR`) |
+| PID file + socket | `$XDG_RUNTIME_DIR/` → Linux `/run/user/$UID/` → macOS `$TMPDIR` → user cache dir `homie/` (not configurable) |
 
 `.homierc` keys (see [docs/homierc.md](docs/homierc.md)):
 
@@ -70,7 +70,7 @@ Multi-select in the history UI: Tab pins items; confirmed selection is joined wi
 | `prompt_position` | `top` or `bottom` |
 | `preview_width_percent` | Preview pane width 1–99 |
 | `preview_line_wrap` | Soft-wrap preview lines |
-| `verbose` / `log_file` / `pid_file` | Diagnostics and paths |
+| `verbose` / `log_file` | Diagnostics and log path |
 
 CLI overrides: `history --limit`, `--matches`, `--wrap` override config for that run. `--paste` is CLI-only.
 

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,9 +26,12 @@ var (
 		Long: `List clipboard history
   Use <tab> to pin and select multiple entries`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateFlags(cmd); err != nil {
+				return err
+			}
 			// the daemon writes the selection -> fail before the finder opens
 			if !daemon.SocketReady() {
-				return ipc.ErrDaemonUnavailable
+				return log.WithPath(ipc.ErrDaemonUnavailable)
 			}
 
 			output, err := fetchDisplayHistory(cfg)
@@ -43,6 +47,9 @@ var (
 				return err
 			}
 			if err = clipboard.WriteSelection(sockPath, output); err != nil {
+				if errors.Is(err, ipc.ErrDaemonUnavailable) {
+					return log.WithPath(err) // daemon died while the finder was open
+				}
 				return err
 			}
 
@@ -111,6 +118,30 @@ func pasteText(text string) error {
 	return nil
 }
 
+// flagForKey maps .homierc keys to the history flags that override them.
+var flagForKey = map[string]string{
+	config.Limit:            "limit",
+	config.MinSearchMatches: "matches",
+	config.PreviewLineWrap:  "wrap",
+}
+
+// validateFlags rejects bad override values -> bad .homierc values are clamped instead.
+func validateFlags(cmd *cobra.Command) error {
+	for _, f := range []struct {
+		name string
+		min  int
+	}{{"limit", 0}, {"matches", 1}} {
+		n, err := cmd.Flags().GetInt(f.name)
+		if err != nil {
+			return fmt.Errorf("failed to get '%s' flag: %w", f.name, err)
+		}
+		if n < f.min {
+			return fmt.Errorf("--%s must be at least %d, got %d", f.name, f.min, n)
+		}
+	}
+	return nil
+}
+
 func init() {
 	listHistoryCmd.Flags().IntP(
 		"limit",
@@ -143,13 +174,9 @@ func init() {
 	rootCmd.AddCommand(listHistoryCmd)
 	rootCmd.AddCommand(clearHistoryCmd)
 
-	if err := viper.BindPFlag(config.Limit, listHistoryCmd.Flags().Lookup("limit")); err != nil {
-		log.Fatal(err)
-	}
-	if err := viper.BindPFlag(config.MinSearchMatches, listHistoryCmd.Flags().Lookup("matches")); err != nil {
-		log.Fatal(err)
-	}
-	if err := viper.BindPFlag(config.PreviewLineWrap, listHistoryCmd.Flags().Lookup("wrap")); err != nil {
-		log.Fatal(err)
+	for key, name := range flagForKey {
+		if err := viper.BindPFlag(key, listHistoryCmd.Flags().Lookup(name)); err != nil {
+			log.Fatal(err)
+		}
 	}
 }

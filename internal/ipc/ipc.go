@@ -15,6 +15,7 @@ import (
 
 const (
 	socketFilePerm = 0o600
+	socketDirPerm  = 0o700
 	maxPayload     = 16 << 20 // 16 MiB
 	dialTimeout    = time.Second
 	frameTimeout   = 5 * time.Second
@@ -29,7 +30,7 @@ type Handle func(payload []byte) error
 
 // Listen binds the Unix socket at path, replacing a stale socket file.
 func Listen(path string) (net.Listener, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), socketDirPerm); err != nil {
 		return nil, fmt.Errorf("ipc: create socket dir: %w", err)
 	}
 	_ = os.Remove(path)

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -30,18 +31,9 @@ var (
 				return err
 			}
 			if running {
-				if log.Verbose() {
-					log.Println("homie daemon is already running")
-				}
 				return nil
 			}
-			if err := spawnDaemon(cmd); err != nil {
-				return err
-			}
-			if log.Verbose() {
-				log.Println("homie daemon started")
-			}
-			return nil
+			return spawnDaemon(cmd)
 		},
 	}
 
@@ -53,13 +45,7 @@ var (
 			if err := daemon.Stop(); err != nil {
 				return err
 			}
-			if err := spawnDaemon(cmd); err != nil {
-				return err
-			}
-			if log.Verbose() {
-				log.Println("homie daemon restarted")
-			}
-			return nil
+			return spawnDaemon(cmd)
 		},
 	}
 
@@ -76,13 +62,7 @@ var (
 		Short:                 "Stop clipboard manager",
 		DisableFlagsInUseLine: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			if err := daemon.Stop(); err != nil {
-				return err
-			}
-			if log.Verbose() {
-				log.Println("homie daemon stopped")
-			}
-			return nil
+			return daemon.Stop()
 		},
 	}
 
@@ -109,8 +89,11 @@ var (
 	}
 )
 
+// maxLogBytes caps log file -> daemon empties it at startup when larger.
+const maxLogBytes = 1 << 20
+
 func spawnDaemon(cmd *cobra.Command) error {
-	return daemon.Start(cmd.Root().Name(), "run")
+	return daemon.Start(log.Path(), cmd.Root().Name(), "run")
 }
 
 func runProcess(cfg *config.Config) error {
@@ -123,6 +106,11 @@ func runProcess(cfg *config.Config) error {
 			log.Println(releaseErr)
 		}
 	}()
+	if err := log.Trim(maxLogBytes); err != nil {
+		log.Println(err)
+	}
+	log.Printf("daemon started (pid %d)\n", os.Getpid())
+	defer log.Println("daemon stopped")
 
 	db, err := openDaemonDB()
 	if err != nil {

@@ -155,9 +155,17 @@ func Stop() error {
 }
 
 // Start spawns binary args in a new session and waits until the daemon is ready.
-func Start(binary string, args ...string) error {
+// The daemon's stdout and stderr go to logPath -> panics and crash traces land in the log.
+func Start(logPath, binary string, args ...string) error {
 	cmd := exec.Command(binary, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if logPath != "" {
+		// O_APPEND keeps this fd valid when the daemon trims the log
+		if f, err := log.OpenFile(logPath); err == nil {
+			defer func() { _ = f.Close() }()
+			cmd.Stdout, cmd.Stderr = f, f
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start daemon process (command=%q %v): %w", binary, args, err)
 	}
@@ -166,7 +174,7 @@ func Start(binary string, args ...string) error {
 			log.Printf("failed to release daemon process: %v\n", err)
 		}
 	}()
-	return waitUntilRunning()
+	return log.WithPath(waitUntilRunning())
 }
 
 func waitUntilStopped() error {
@@ -216,8 +224,7 @@ func ensureHomieDaemon(pid int) error {
 		return fmt.Errorf("verify daemon pid %d: %w", pid, err)
 	}
 	if !isHomieRun(args) {
-		return fmt.Errorf("pid %d is not a homie daemon (args=%q), refusing SIGTERM",
-			pid, strings.Join(args, " "))
+		return fmt.Errorf("pid %d is not a homie daemon, refusing SIGTERM", pid)
 	}
 	return nil
 }

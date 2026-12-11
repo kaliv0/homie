@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -36,13 +35,32 @@ type Config struct {
 	Threshold           int
 	MinSearchMatches    int
 	PreviewWidthPercent int
-	Verbose             bool
 	ExactMatchOnly      bool
 	PreviewLineWrap     bool
 }
 
+// Warning reports a clamped or unusable config value -> Key is the .homierc key it came from.
+type Warning struct {
+	Key string
+	Msg string
+}
+
+// Route splits warnings by where to report them -> log file or terminal.
+func Route(warnings []Warning, isDaemon bool) (terminal, logged []Warning) {
+	for _, w := range warnings {
+		switch {
+		case w.Key == LogFile:
+			terminal = append(terminal, w)
+		case isDaemon:
+			logged = append(logged, w)
+		}
+	}
+	return terminal, logged
+}
+
 // Parse builds Config from a populated viper instance (after ReadConfig).
-func Parse(v *viper.Viper) *Config {
+// It returns warnings for clamped values -> the caller decides where to report them.
+func Parse(v *viper.Viper) (*Config, []Warning) {
 	c := &Config{
 		LogFile:             v.GetString(LogFile),
 		PromptPosition:      v.GetString(PromptPosition),
@@ -52,20 +70,16 @@ func Parse(v *viper.Viper) *Config {
 		Threshold:           v.GetInt(Threshold),
 		MinSearchMatches:    v.GetInt(MinSearchMatches),
 		PreviewWidthPercent: v.GetInt(PreviewWidthPercent),
-		Verbose:             v.GetBool(Verbose),
 		ExactMatchOnly:      v.GetBool(ExactMatchOnly),
 		PreviewLineWrap:     v.GetBool(PreviewLineWrap),
 	}
-	c.normalize()
-	return c
+	return c, c.normalize()
 }
 
-func (c *Config) normalize() {
-	warn := func(string, ...any) {}
-	if c.Verbose {
-		warn = func(format string, args ...any) {
-			fmt.Fprintf(os.Stderr, "config: "+format, args...)
-		}
+func (c *Config) normalize() []Warning {
+	var warnings []Warning
+	warn := func(key, format string, args ...any) {
+		warnings = append(warnings, Warning{Key: key, Msg: "config: " + fmt.Sprintf(format, args...)})
 	}
 
 	for _, n := range []struct {
@@ -79,28 +93,31 @@ func (c *Config) normalize() {
 		{Threshold, &c.Threshold, DefaultThreshold},
 	} {
 		if *n.val < 0 {
-			warn("%s %d is negative, using %d\n", n.name, *n.val, n.def)
+			warn(n.name, "%s %d is negative, using %d", n.name, *n.val, n.def)
 			*n.val = n.def
 		}
 	}
 
 	if c.MinSearchMatches < 1 {
-		warn("%s %d is below 1, using %d\n", MinSearchMatches, c.MinSearchMatches, DefaultMinSearchMatches)
+		warn(MinSearchMatches, "%s %d is below 1, using %d", MinSearchMatches, c.MinSearchMatches, DefaultMinSearchMatches)
 		c.MinSearchMatches = DefaultMinSearchMatches
 	}
 	if c.PreviewWidthPercent < 1 || c.PreviewWidthPercent > 99 {
-		warn("%s %d outside 1-99, using %d\n", PreviewWidthPercent, c.PreviewWidthPercent, DefaultPreviewWidthPercent)
+		warn(PreviewWidthPercent, "%s %d outside 1-99, using %d", PreviewWidthPercent, c.PreviewWidthPercent, DefaultPreviewWidthPercent)
 		c.PreviewWidthPercent = DefaultPreviewWidthPercent
 	}
 
 	pos := strings.ToLower(strings.TrimSpace(c.PromptPosition))
 	if pos != PromptTop && pos != PromptBottom {
 		if c.PromptPosition != "" {
-			warn("%s %q invalid, using %q\n", PromptPosition, c.PromptPosition, DefaultPromptPosition)
+			warn(PromptPosition, "%s %q invalid, using %q", PromptPosition, c.PromptPosition, DefaultPromptPosition)
 		}
 		pos = DefaultPromptPosition
 	}
 	c.PromptPosition = pos
 
-	c.resolvePaths()
+	if err := c.resolvePaths(); err != nil {
+		warn(LogFile, "%s: %v", LogFile, err)
+	}
+	return warnings
 }

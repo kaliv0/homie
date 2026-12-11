@@ -15,7 +15,6 @@ import (
 
 // ~/.homierc keys
 const (
-	Verbose             = "verbose"
 	LogFile             = "log_file"
 	Limit               = "limit"
 	TTL                 = "ttl"
@@ -31,6 +30,7 @@ const (
 const (
 	xdgConf       = "XDG_CONFIG_HOME"
 	xdgRuntime    = "XDG_RUNTIME_DIR"
+	xdgState      = "XDG_STATE_HOME"
 	tmpDirEnv     = "TMPDIR"
 	appConfPath   = "$HOME/"
 	homeDirPrefix = "~/"
@@ -40,6 +40,10 @@ const (
 	dbSubdirName  = "homie"
 	dbFileName    = "homie.db"
 
+	stateDirName = ".local/state"
+	logFileName  = "homie.log"
+
+	runtimeDirPerm = 0o700
 	pidFileName    = "homie.pid"
 	socketFileName = "homie.sock"
 
@@ -69,7 +73,6 @@ func readConfig() error {
 
 // setDefaults registers default values for all ~/.homierc keys.
 func setDefaults(v *viper.Viper) {
-	v.SetDefault(Verbose, false)
 	v.SetDefault(LogFile, "")
 	v.SetDefault(TTL, DefaultTTL)
 	v.SetDefault(Limit, DefaultLimit)
@@ -123,7 +126,7 @@ var (
 func PIDPath() (string, error) {
 	pidOnce.Do(func() {
 		dir := runtimeDir()
-		if err := os.MkdirAll(dir, dbConfDirPerm); err != nil {
+		if err := os.MkdirAll(dir, runtimeDirPerm); err != nil {
 			pidPathErr = fmt.Errorf("failed to create runtime directory %q: %w", dir, err)
 			return
 		}
@@ -141,8 +144,36 @@ func SocketPath() (string, error) {
 	return filepath.Join(filepath.Dir(pid), socketFileName), nil
 }
 
-func (c *Config) resolvePaths() {
+// resolvePaths expands ~ in log_file -> empty or relative means the default log path.
+// Relative paths are rejected because each process would resolve them against its own working dir.
+func (c *Config) resolvePaths() error {
 	c.LogFile = expandHomePath(c.LogFile)
+	if filepath.IsAbs(c.LogFile) {
+		return nil
+	}
+	var relErr error
+	if c.LogFile != "" {
+		relErr = fmt.Errorf("path %q is not absolute, using the default", c.LogFile)
+	}
+	path, err := defaultLogPath()
+	c.LogFile = path
+	if err != nil {
+		return fmt.Errorf("%w, logging to stderr", err)
+	}
+	return relErr
+}
+
+// defaultLogPath returns $XDG_STATE_HOME/homie/homie.log or ~/.local/state/homie/homie.log.
+func defaultLogPath() (string, error) {
+	stateDir := os.Getenv(xdgState)
+	if stateDir == "" {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve default log path: %w", err)
+		}
+		stateDir = filepath.Join(homeDir, stateDirName)
+	}
+	return filepath.Join(stateDir, dbSubdirName, logFileName), nil
 }
 
 // runtimeDir picks the first usable per-user directory for the pidfile and socket.

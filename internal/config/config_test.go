@@ -140,8 +140,8 @@ func TestPIDPath(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected directory %q to be created: %v", dir, err)
 		}
-		if info.Mode().Perm() != dbConfDirPerm {
-			t.Errorf("expected permissions %o, got %o", dbConfDirPerm, info.Mode().Perm())
+		if info.Mode().Perm() != runtimeDirPerm {
+			t.Errorf("expected permissions %o, got %o", runtimeDirPerm, info.Mode().Perm())
 		}
 	})
 }
@@ -208,7 +208,7 @@ func TestRuntimeDir_fallbacks(t *testing.T) {
 		}
 		runRoot, _ := isolate(t)
 		want := filepath.Join(runRoot, uid)
-		if err := os.Mkdir(want, 0o700); err != nil {
+		if err := os.Mkdir(want, runtimeDirPerm); err != nil {
 			t.Fatal(err)
 		}
 		if got := runtimeDir(); got != want {

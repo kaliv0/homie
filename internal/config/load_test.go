@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,65 +206,54 @@ func TestConfig_normalize_finder(t *testing.T) {
 }
 
 func TestConfig_normalize_warnings(t *testing.T) {
+	t.Setenv(xdgState, t.TempDir())
+
 	tests := []struct {
-		name      string
-		before    Config
-		verbose   bool
-		wantEmpty bool
-		wantSub   []string
+		name     string
+		before   Config
+		wantKeys []string
 	}{
 		{
-			name:      "silent when not verbose",
-			before:    Config{Keep: -1, TTL: -1, Threshold: -1, Limit: -1, MinSearchMatches: 0, PreviewWidthPercent: 0},
-			wantEmpty: true,
-		},
-		{
-			name: "silent for zero ttl when verbose",
+			name: "none for valid values and zero ttl",
 			before: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
 				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
 				PreviewWidthPercent: DefaultPreviewWidthPercent,
 			},
-			verbose:   true,
-			wantEmpty: true,
 		},
 		{
-			name:    "warns when verbose and negative",
-			before:  Config{Keep: -2, TTL: -2, Threshold: -3, Limit: -4},
-			verbose: true,
-			wantSub: []string{"keep", "ttl", "threshold", "limit"},
+			name:     "negative values",
+			before:   Config{Keep: -2, TTL: -2, Threshold: -3, Limit: -4, MinSearchMatches: 1, PreviewWidthPercent: 50},
+			wantKeys: []string{"limit", "ttl", "keep", "threshold"},
 		},
 		{
-			name: "warns finder clamps when verbose",
+			name: "finder clamps",
 			before: Config{
 				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
 				MinSearchMatches: 0, PromptPosition: "side", PreviewWidthPercent: 0,
 			},
-			verbose: true,
-			wantSub: []string{"min_search_matches", "prompt_position", "preview_width_percent"},
+			wantKeys: []string{"min_search_matches", "preview_width_percent", "prompt_position"},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			c := tt.before
-			c.Verbose = tt.verbose
-			stderr := captureStderr(t, c.normalize)
+			var warnings []Warning
+			stderr := captureStderr(t, func() { warnings = c.normalize() })
 
-			if tt.wantEmpty {
-				if stderr != "" {
-					t.Fatalf("expected no warnings, got %q", stderr)
-				}
-				return
+			if stderr != "" {
+				t.Errorf("normalize wrote to stderr: %q", stderr)
 			}
-			if stderr == "" {
-				t.Fatal("expected warnings, got none")
-			}
-			joined := strings.ToLower(stderr)
-			for _, key := range tt.wantSub {
-				if !strings.Contains(joined, key) {
-					t.Errorf("expected warning mentioning %q, got %q", key, stderr)
+			var keys []string
+			for _, w := range warnings {
+				keys = append(keys, w.Key)
+				if !strings.Contains(w.Msg, w.Key) {
+					t.Errorf("warning %q does not mention its key %q", w.Msg, w.Key)
 				}
+			}
+			if !slices.Equal(keys, tt.wantKeys) {
+				t.Fatalf("warning keys = %q, want %q", keys, tt.wantKeys)
 			}
 		})
 	}
@@ -381,17 +371,78 @@ func TestParse(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := Parse(viperFromYAML(t, tt.yaml))
+			cfg, _ := Parse(viperFromYAML(t, tt.yaml))
 			assertNormalized(t, *cfg, tt.want)
 			assertFinderNormalized(t, *cfg, tt.want)
 		})
 	}
 
 	t.Run("expands log file path", func(t *testing.T) {
-		cfg := Parse(viperFromYAML(t, "log_file: ~/homie.log\n"))
+		cfg, _ := Parse(viperFromYAML(t, "log_file: ~/homie.log\n"))
 		want := filepath.Join(tmpDir, "homie.log")
 		if cfg.LogFile != want {
 			t.Errorf("LogFile = %q, want %q", cfg.LogFile, want)
 		}
 	})
+
+	t.Run("empty log file resolves to default path", func(t *testing.T) {
+		state := t.TempDir()
+		tests := []struct {
+			name, xdg, want string
+		}{
+			{"xdg state home", state, filepath.Join(state, "homie", "homie.log")},
+			{"home fallback", "", filepath.Join(tmpDir, ".local", "state", "homie", "homie.log")},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Setenv(xdgState, tt.xdg)
+				cfg, warnings := Parse(viperFromYAML(t, ""))
+				if cfg.LogFile != tt.want {
+					t.Errorf("LogFile = %q, want %q", cfg.LogFile, tt.want)
+				}
+				if len(warnings) != 0 {
+					t.Errorf("warnings = %q, want none", warnings)
+				}
+			})
+		}
+	})
+
+	t.Run("relative log file falls back to default with warning", func(t *testing.T) {
+		state := t.TempDir()
+		t.Setenv(xdgState, state)
+		cfg, warnings := Parse(viperFromYAML(t, "log_file: logs/homie.log\n"))
+		if want := filepath.Join(state, "homie", "homie.log"); cfg.LogFile != want {
+			t.Errorf("LogFile = %q, want %q", cfg.LogFile, want)
+		}
+		if len(warnings) != 1 || warnings[0].Key != LogFile || !strings.Contains(warnings[0].Msg, "logs/homie.log") {
+			t.Errorf("warnings = %q, want one log_file warning naming the path", warnings)
+		}
+	})
+}
+
+func TestRoute(t *testing.T) {
+	limitW := Warning{Key: Limit, Msg: "limit"}
+	ttlW := Warning{Key: TTL, Msg: "ttl"}
+	logW := Warning{Key: LogFile, Msg: "log_file"}
+
+	tests := []struct {
+		name         string
+		isDaemon     bool
+		wantTerminal []Warning
+		wantLogged   []Warning
+	}{
+		{"daemon logs .homierc warnings", true, []Warning{logW}, []Warning{limitW, ttlW}},
+		{"cli drops .homierc warnings", false, []Warning{logW}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			terminal, logged := Route([]Warning{limitW, ttlW, logW}, tt.isDaemon)
+			if !slices.Equal(terminal, tt.wantTerminal) {
+				t.Errorf("terminal = %v, want %v", terminal, tt.wantTerminal)
+			}
+			if !slices.Equal(logged, tt.wantLogged) {
+				t.Errorf("logged = %v, want %v", logged, tt.wantLogged)
+			}
+		})
+	}
 }

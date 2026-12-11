@@ -3,6 +3,7 @@ package cmd
 import (
 	"cmp"
 	"fmt"
+	"os"
 	"runtime"
 	"runtime/debug"
 
@@ -34,7 +35,7 @@ var rootCmd = &cobra.Command{
 	Short:         "Terminal-based clipboard manager",
 	SilenceErrors: true,
 	SilenceUsage:  true,
-	PersistentPreRunE: func(_ *cobra.Command, _ []string) error {
+	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 		switch runtime.GOOS {
 		case "linux", "darwin":
 		default:
@@ -45,8 +46,16 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 
-		cfg = config.Parse(viper.GetViper())
-		log.Configure(cfg.Verbose, cfg.LogFile)
+		var warnings []config.Warning
+		cfg, warnings = config.Parse(viper.GetViper())
+		log.Configure(cfg.LogFile)
+		terminal, logged := config.Route(warnings, cmd == runCmd)
+		for _, w := range terminal {
+			_, _ = fmt.Fprintln(os.Stderr, "homie: "+w.Msg)
+		}
+		for _, w := range logged {
+			log.Println(w.Msg)
+		}
 		return nil
 	},
 }

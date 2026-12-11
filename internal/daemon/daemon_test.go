@@ -47,7 +47,7 @@ func setup(t *testing.T) (pidPath, sockPath string) {
 
 func writePIDFile(t *testing.T, path string, pid int) {
 	t.Helper()
-	if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n", pid), 0o600); err != nil {
+	if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n", pid), pidFilePerm); err != nil {
 		t.Fatalf("failed to write pidfile: %v", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestIsHomieRun(t *testing.T) {
 	}{
 		{name: "homie run", args: []string{"homie", "run"}, want: true},
 		{name: "full path", args: []string{"/usr/local/bin/homie", "run"}, want: true},
-		{name: "extra args", args: []string{"homie", "run", "--verbose"}, want: true},
+		{name: "extra args", args: []string{"homie", "run", "--foo"}, want: true},
 		{name: "run before path", args: []string{"run", "/opt/homie"}, want: true},
 		{name: "missing run", args: []string{"homie", "start"}, want: false},
 		{name: "missing homie", args: []string{"other", "run"}, want: false},

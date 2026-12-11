@@ -8,17 +8,22 @@ homie status
 
 ### Behavior
 
-- `running (pid N)`: daemon is running - exits 0.
-- `not running`: no daemon holds the pidfile lock - exits 1.
+- `running (pid N)`: daemon is running.
+- `running (pid N) but socket missing. Run: 'homie restart'`: the daemon holds the pidfile lock but isn't accepting requests.
+- `not running`: no daemon holds the pidfile lock.
+
+Exits 0 in all three cases. When the daemon misbehaves, check its log: `~/.local/state/homie/homie.log` by default (see `log_file` in [.homierc](homierc.md)).
 
 ### Pidfile location
 
 Resolved in order:
 
-1. `pid_file` in `~/.homierc`
-2. `$XDG_RUNTIME_DIR/homie.pid`
-3. Linux: `/run/user/$UID/homie.pid`
-4. macOS: `$TMPDIR/homie.pid` (system temp dir)
+Not configurable. The first existing directory wins (the daemon socket `homie.sock` lives alongside):
+
+1. `$XDG_RUNTIME_DIR/homie.pid`
+2. Linux: `/run/user/$UID/homie.pid`
+3. macOS: `$TMPDIR/homie.pid`
+4. User cache dir: `~/.cache/homie/homie.pid` (Linux), `~/Library/Caches/homie/homie.pid` (macOS)
 
 ### Options
 

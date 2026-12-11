@@ -15,9 +15,7 @@ import (
 
 // ~/.homierc keys
 const (
-	Verbose             = "verbose"
 	LogFile             = "log_file"
-	PIDFile             = "pid_file"
 	Limit               = "limit"
 	TTL                 = "ttl"
 	Keep                = "keep"
@@ -32,7 +30,8 @@ const (
 const (
 	xdgConf       = "XDG_CONFIG_HOME"
 	xdgRuntime    = "XDG_RUNTIME_DIR"
-	runDir        = "/run/user"
+	xdgState      = "XDG_STATE_HOME"
+	tmpDirEnv     = "TMPDIR"
 	appConfPath   = "$HOME/"
 	homeDirPrefix = "~/"
 
@@ -41,11 +40,19 @@ const (
 	dbSubdirName  = "homie"
 	dbFileName    = "homie.db"
 
-	pidFileName = "homie.pid"
+	stateDirName = ".local/state"
+	logFileName  = "homie.log"
+
+	runtimeDirPerm = 0o700
+	pidFileName    = "homie.pid"
+	socketFileName = "homie.sock"
 
 	confFileName = ".homierc"
 	confFileType = "yaml"
 )
+
+// runDir is the systemd-logind per-user runtime root.
+var runDir = "/run/user"
 
 // ReadConfig loads configuration from ~/.homierc once.
 var ReadConfig = sync.OnceValue(readConfig)
@@ -66,9 +73,7 @@ func readConfig() error {
 
 // setDefaults registers default values for all ~/.homierc keys.
 func setDefaults(v *viper.Viper) {
-	v.SetDefault(Verbose, false)
 	v.SetDefault(LogFile, "")
-	v.SetDefault(PIDFile, "")
 	v.SetDefault(TTL, DefaultTTL)
 	v.SetDefault(Limit, DefaultLimit)
 	v.SetDefault(Keep, DefaultKeep)
@@ -111,30 +116,91 @@ func DBPath() (string, error) {
 	return dbPath, pathErr
 }
 
-// PreparePIDFile ensures the pidfile parent directory exists.
-func (c *Config) PreparePIDFile() error {
-	if err := os.MkdirAll(filepath.Dir(c.PIDFile), dbConfDirPerm); err != nil {
-		return fmt.Errorf("failed to create pidfile directory: %w", err)
-	}
-	return nil
+var (
+	pidOnce    sync.Once
+	pidPath    string
+	pidPathErr error
+)
+
+// PIDPath returns the absolute path to the daemon pidfile (not user-configurable).
+func PIDPath() (string, error) {
+	pidOnce.Do(func() {
+		dir := runtimeDir()
+		if err := os.MkdirAll(dir, runtimeDirPerm); err != nil {
+			pidPathErr = fmt.Errorf("failed to create runtime directory %q: %w", dir, err)
+			return
+		}
+		pidPath = filepath.Join(dir, pidFileName)
+	})
+	return pidPath, pidPathErr
 }
 
-func (c *Config) resolvePaths() {
+// SocketPath returns the daemon Unix socket path, next to the pidfile.
+func SocketPath() (string, error) {
+	pid, err := PIDPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(pid), socketFileName), nil
+}
+
+// resolvePaths expands ~ in log_file -> empty or relative means the default log path.
+// Relative paths are rejected because each process would resolve them against its own working dir.
+func (c *Config) resolvePaths() error {
 	c.LogFile = expandHomePath(c.LogFile)
-	c.PIDFile = expandHomePath(c.PIDFile)
-	if c.PIDFile == "" {
-		c.resolvePIDFileDefault()
+	if filepath.IsAbs(c.LogFile) {
+		return nil
 	}
+	var relErr error
+	if c.LogFile != "" {
+		relErr = fmt.Errorf("path %q is not absolute, using the default", c.LogFile)
+	}
+	path, err := defaultLogPath()
+	c.LogFile = path
+	if err != nil {
+		return fmt.Errorf("%w, logging to stderr", err)
+	}
+	return relErr
 }
 
-func (c *Config) resolvePIDFileDefault() {
-	if xdg := os.Getenv(xdgRuntime); xdg != "" {
-		c.PIDFile = filepath.Join(xdg, pidFileName)
-	} else if runtime.GOOS == "linux" {
-		c.PIDFile = filepath.Join(runDir, strconv.Itoa(os.Getuid()), pidFileName)
-	} else {
-		c.PIDFile = filepath.Join(os.TempDir(), pidFileName)
+// defaultLogPath returns $XDG_STATE_HOME/homie/homie.log or ~/.local/state/homie/homie.log.
+func defaultLogPath() (string, error) {
+	stateDir := os.Getenv(xdgState)
+	if stateDir == "" {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve default log path: %w", err)
+		}
+		stateDir = filepath.Join(homeDir, stateDirName)
 	}
+	return filepath.Join(stateDir, dbSubdirName, logFileName), nil
+}
+
+// runtimeDir picks the first usable per-user directory for the pidfile and socket.
+func runtimeDir() string {
+	if xdg := os.Getenv(xdgRuntime); xdg != "" && isDir(xdg) {
+		return xdg
+	}
+	uid := strconv.Itoa(os.Getuid())
+	switch runtime.GOOS {
+	case "linux":
+		if d := filepath.Join(runDir, uid); isDir(d) {
+			return d
+		}
+	case "darwin":
+		if tmp := os.Getenv(tmpDirEnv); tmp != "" && isDir(tmp) {
+			return tmp
+		}
+	}
+	if cache, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(cache, dbSubdirName)
+	}
+	return filepath.Join(os.TempDir(), dbSubdirName+"-"+uid)
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
 }
 
 func expandHomePath(p string) string {

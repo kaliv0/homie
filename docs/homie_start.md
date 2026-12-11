@@ -1,7 +1,7 @@
 ## homie start
 
 Start the clipboard manager daemon in the background (spawns `homie run` in a new session).<br>
-If a daemon is already running, homie prints a message and exits without starting another one.
+If a daemon is already running, homie exits without starting another one.
 
 ```
 homie start
@@ -10,9 +10,12 @@ homie start
 ### Behavior
 
 - `No daemon running`: starts the background daemon.
-- `Daemon already running`: prints `homie daemon is already running` and exits successfully.
+- `Daemon already running`: exits successfully without output.
+- `Daemon not ready within 3s`: exits 1 with `timed out waiting for daemon to start after 3s (see <log path>)`.
 
 The daemon coordinates via a pidfile (default `$XDG_RUNTIME_DIR/homie.pid`, with fallbacks — see `homie status`).
+
+The daemon logs to `~/.local/state/homie/homie.log` by default (`$XDG_STATE_HOME/homie/homie.log` when set, `log_file` in [.homierc](homierc.md) overrides). Its errors and crash traces land there.
 
 ### Options
 

@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -145,8 +147,8 @@ func TestSetDBFilesPermissions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if perm := info.Mode().Perm(); perm != 0o600 {
-			t.Errorf("%q: expected mode 0600, got %04o", path, perm)
+		if perm := info.Mode().Perm(); perm != dbFilePerm {
+			t.Errorf("%q: expected mode %04o, got %04o", path, dbFilePerm, perm)
 		}
 	}
 }
@@ -383,6 +385,51 @@ func TestCleanOldHistory_Threshold(t *testing.T) {
 			assertCount(t, repo, tt.wantCount)
 			if tt.wantTexts != nil {
 				assertClipTexts(t, mustRead(t, repo, 0, 10), tt.wantTexts)
+			}
+		})
+	}
+}
+
+// TestWrite_ErrorsHideContent checks storage errors never carry clipboard text or its hash -> they end up in the log.
+func TestWrite_ErrorsHideContent(t *testing.T) {
+	const secret = "hunter2-secret"
+	sum := sha256.Sum256([]byte(secret))
+	hash := hex.EncodeToString(sum[:])
+
+	block := func(t *testing.T, repo *Repository, op string) {
+		t.Helper()
+		stmt := fmt.Sprintf(`CREATE TRIGGER block_%[1]s BEFORE %[1]s ON clipboard_items
+			BEGIN SELECT RAISE(ABORT, 'blocked'); END`, op)
+		if _, err := repo.db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tests := []struct {
+		name  string
+		setup func(t *testing.T, repo *Repository)
+	}{
+		{"insert", func(t *testing.T, repo *Repository) { block(t, repo, "INSERT") }},
+		{"update", func(t *testing.T, repo *Repository) {
+			if err := repo.Write([]byte(secret)); err != nil {
+				t.Fatal(err)
+			}
+			block(t, repo, "UPDATE")
+		}},
+		{"lookup", func(t *testing.T, repo *Repository) { _ = repo.Close() }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := setupTestDB(t)
+			tt.setup(t, repo)
+
+			err := repo.Write([]byte(secret))
+			if err == nil {
+				t.Fatal("expected write error")
+			}
+			if msg := err.Error(); strings.Contains(msg, secret) || strings.Contains(msg, hash) {
+				t.Fatalf("error leaks clipboard content: %q", msg)
 			}
 		})
 	}

@@ -148,12 +148,12 @@ func (r *Repository) Write(item []byte) error {
 			VALUES (?, ?, ?)
 		`, string(item), textHash, time.Now())
 		if err != nil {
-			return fmt.Errorf("failed to insert clipboard item (hash=%s, length=%d): %w", textHash, len(item), err)
+			return fmt.Errorf("failed to insert clipboard item (length=%d): %w", len(item), err)
 		}
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("failed to check for existing clipboard item (hash=%s): %w", textHash, err)
+		return fmt.Errorf("failed to check for existing clipboard item: %w", err)
 	}
 
 	_, err = r.db.Exec(`
@@ -162,8 +162,7 @@ func (r *Repository) Write(item []byte) error {
 		WHERE id = ?
 	`, time.Now(), existingItem.ID)
 	if err != nil {
-		return fmt.Errorf("failed to update timestamp for clipboard item (id=%d, hash=%s): %w",
-			existingItem.ID, textHash, err)
+		return fmt.Errorf("failed to update timestamp for clipboard item (id=%d): %w", existingItem.ID, err)
 	}
 	return nil
 }

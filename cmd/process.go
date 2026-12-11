@@ -3,7 +3,9 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -13,6 +15,7 @@ import (
 	"github.com/kaliv0/homie/internal/clipboard"
 	"github.com/kaliv0/homie/internal/config"
 	"github.com/kaliv0/homie/internal/daemon"
+	"github.com/kaliv0/homie/internal/ipc"
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
 )
@@ -23,23 +26,14 @@ var (
 		Short:                 "Start clipboard manager",
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			running, _, err := daemon.Status(cfg)
+			running, _, err := daemon.Status()
 			if err != nil {
 				return err
 			}
 			if running {
-				if log.Verbose() {
-					log.Println("homie daemon is already running")
-				}
 				return nil
 			}
-			if err := spawnDaemon(cmd); err != nil {
-				return err
-			}
-			if log.Verbose() {
-				log.Println("homie daemon started")
-			}
-			return nil
+			return spawnDaemon(cmd)
 		},
 	}
 
@@ -48,16 +42,10 @@ var (
 		Short:                 "Restart clipboard manager",
 		DisableFlagsInUseLine: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := daemon.Stop(cfg); err != nil {
+			if err := daemon.Stop(); err != nil {
 				return err
 			}
-			if err := spawnDaemon(cmd); err != nil {
-				return err
-			}
-			if log.Verbose() {
-				log.Println("homie daemon restarted")
-			}
-			return nil
+			return spawnDaemon(cmd)
 		},
 	}
 
@@ -74,13 +62,7 @@ var (
 		Short:                 "Stop clipboard manager",
 		DisableFlagsInUseLine: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			if err := daemon.Stop(cfg); err != nil {
-				return err
-			}
-			if log.Verbose() {
-				log.Println("homie daemon stopped")
-			}
-			return nil
+			return daemon.Stop()
 		},
 	}
 
@@ -89,12 +71,16 @@ var (
 		Short:                 "Show clipboard manager daemon status",
 		DisableFlagsInUseLine: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			running, pid, err := daemon.Status(cfg)
+			running, pid, err := daemon.Status()
 			if err != nil {
 				return err
 			}
-			if running {
+			if running && daemon.SocketReady() {
 				fmt.Printf("running (pid %d)\n", pid)
+				return nil
+			}
+			if running {
+				fmt.Printf("running (pid %d) but socket missing. Run: 'homie restart'\n", pid)
 				return nil
 			}
 			fmt.Println("not running")
@@ -103,12 +89,15 @@ var (
 	}
 )
 
+// maxLogBytes caps log file -> daemon empties it at startup when larger.
+const maxLogBytes = 1 << 20
+
 func spawnDaemon(cmd *cobra.Command) error {
-	return daemon.Start(cfg, cmd.Root().Name(), "run")
+	return daemon.Start(log.Path(), cmd.Root().Name(), "run")
 }
 
 func runProcess(cfg *config.Config) error {
-	lock, err := daemon.Acquire(cfg)
+	lock, err := daemon.Acquire()
 	if err != nil {
 		return err
 	}
@@ -117,28 +106,17 @@ func runProcess(cfg *config.Config) error {
 			log.Println(releaseErr)
 		}
 	}()
+	if err := log.Trim(maxLogBytes); err != nil {
+		log.Println(err)
+	}
+	log.Printf("daemon started (pid %d)\n", os.Getpid())
+	defer log.Println("daemon stopped")
 
-	db, err := openDB()
+	db, err := openDaemonDB()
 	if err != nil {
 		return err
 	}
 	defer closeDB(db)
-
-	if err := db.AutoMigrate(); err != nil {
-		return err
-	}
-	if err := db.SetDBFilesPermissions(); err != nil {
-		return err
-	}
-
-	cleanup := storage.CleanupConfig{
-		TTL:       cfg.TTL,
-		Keep:      cfg.Keep,
-		Threshold: cfg.Threshold,
-	}
-	if err := storage.CleanOldHistory(db, cleanup); err != nil {
-		log.Println(err)
-	}
 
 	// Ignore SIGHUP so the daemon survives terminal/session closure (e.g. tmux exit)
 	signal.Ignore(syscall.SIGHUP)
@@ -148,7 +126,39 @@ func runProcess(cfg *config.Config) error {
 	if err := gclip.Init(); err != nil {
 		return fmt.Errorf("failed to initialize clipboard: %w", err)
 	}
-	return clipboard.TrackClipboard(ctx, db, gclip.Watch(ctx, gclip.FmtText))
+
+	// Bind before cleanup -> homie start sees the socket in time.
+	sockPath, err := config.SocketPath()
+	if err != nil {
+		return err
+	}
+	ln, err := ipc.Listen(sockPath)
+	if err != nil {
+		return err
+	}
+
+	watcher := &clipboard.Watcher{}
+	writer := clipboard.NewHistoryWriter(db, stop)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := ipc.Serve(ctx, ln, sockPath, clipboard.HandleSelection(watcher, writer)); err != nil {
+			log.Println(err)
+		}
+	})
+
+	if err := storage.CleanOldHistory(db, storage.CleanupConfig{
+		TTL: cfg.TTL, Keep: cfg.Keep, Threshold: cfg.Threshold,
+	}); err != nil {
+		log.Println(err)
+	}
+
+	err = clipboard.TrackClipboard(ctx, writer, watcher.Watch(ctx))
+	stop()
+	wg.Wait()
+	if err == nil {
+		err = writer.Err() // non-zero exit when saves kept failing
+	}
+	return err
 }
 
 func init() {

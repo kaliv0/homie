@@ -17,6 +17,7 @@ Related paths (not set in `.homierc`):
 
 - Database: `$XDG_CONFIG_HOME/homie/homie.db` or `~/.config/homie/homie.db`
 - PID file (default): `$XDG_RUNTIME_DIR/homie.pid` (Linux fallback: `/run/user/$UID/`, macOS fallback: $TMPDIR)
+- Log file (default): `$XDG_STATE_HOME/homie/homie.log` or `~/.local/state/homie/homie.log` (override with `log_file`)
 
 ### Options
 
@@ -25,8 +26,7 @@ Related paths (not set in `.homierc`):
   keep                   int     rows kept after size-based cleanup (default 20)
   ttl                    int     keep history this many days; 0 disables ttl cleanup (default 0)
   threshold              int     max stored records for size-based cleanup (default 500)
-  log_file               string  append logs here, mode 0600 (default "")
-  verbose                bool    diagnostic messages (default false)
+  log_file               string  absolute or ~/ log file path, mode 0600 (default $XDG_STATE_HOME/homie/homie.log)
   min_search_matches     int     keep loading pages until this many matches (default 1)
   prompt_position        string  prompt/header block: top or bottom (default top)
   preview_width_percent  int     preview pane width percent, 1-99 (default 50)
@@ -35,6 +35,10 @@ Related paths (not set in `.homierc`):
 ```
 
 On daemon start, entries older than `ttl` days are removed if `ttl > 0` - otherwise the oldest entries are trimmed when count exceeds `threshold`, preserving at most `keep` rows.
+
+Logging is always on. Errors, config warnings and daemon events go to the log file. A command's final error is also printed to the terminal.
+To disable logging, set `log_file: /dev/null`. An empty `log_file` means the default path, not disabled. A relative path is rejected with a warning and the default is used.
+The daemon empties the log on start when it is larger than 1 MiB.
 
 Negative `keep`, `threshold`, `ttl`, or `limit` are normalized at startup.
 `min_search_matches` below 1 becomes 1. `preview_width_percent` outside 1-99 becomes 50.

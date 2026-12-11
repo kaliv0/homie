@@ -2,8 +2,7 @@ limit: 20                            # number of retrieved history items per pag
 ttl: 7                               # retention period in days
 #keep: 20                            # rows kept after size-based cleanup
 #threshold: 500                      # cleanup triggers when stored records exceed this
-#verbose: true                       # diagnostic messages to stderr (and log file when teeing)
-#log_file: ~/.local/state/homie.log  # append logs here (file permissions -> 0o600)
+#log_file: ~/homie.log               # default ~/.local/state/homie/homie.log, /dev/null disables
 #min_search_matches: 1               # keep loading pages until N matches (default 1)
 #prompt_position: bottom             # prompt/header block: top or bottom
 #preview_width_percent: 50           # preview pane width percent (1-99)

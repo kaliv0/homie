@@ -8,8 +8,11 @@ homie status
 
 ### Behavior
 
-- `running (pid N)`: daemon is running - exits 0.
-- `not running`: no daemon holds the pidfile lock - exits 1.
+- `running (pid N)`: daemon is running.
+- `running (pid N) but socket missing. Run: 'homie restart'`: the daemon holds the pidfile lock but isn't accepting requests.
+- `not running`: no daemon holds the pidfile lock.
+
+Exits 0 in all three cases. When the daemon misbehaves, check its log: `~/.local/state/homie/homie.log` by default (see `log_file` in [.homierc](homierc.md)).
 
 ### Pidfile location
 

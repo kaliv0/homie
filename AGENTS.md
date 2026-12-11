@@ -30,7 +30,7 @@ Homie is a terminal clipboard manager. A daemon watches the system clipboard and
 | `homie stop` | Stop daemon |
 | `homie restart` | Stop then start |
 | `homie status` | Print `running (pid N)` or `not running` |
-| `homie history` | Fuzzy-select history → write selection to clipboard |
+| `homie history` | Fuzzy-select history -> write selection to clipboard |
 | `homie history --paste` | Same, then paste into the calling terminal |
 | `homie history --limit N` | Override page size for this run |
 | `homie clear` | Wipe the SQLite store |
@@ -56,7 +56,8 @@ Multi-select in the history UI: Tab pins items; confirmed selection is joined wi
 |-------|----------|
 | Config | `~/.homierc` (YAML; optional — defaults apply if missing) |
 | Database | `$XDG_CONFIG_HOME/homie/homie.db` or `~/.config/homie/homie.db` |
-| PID file + socket | `$XDG_RUNTIME_DIR/` → Linux `/run/user/$UID/` → macOS `$TMPDIR` → user cache dir `homie/` (not configurable) |
+| Log file | `$XDG_STATE_HOME/homie/homie.log` or `~/.local/state/homie/homie.log` (`log_file` overrides) |
+| PID file + socket | `$XDG_RUNTIME_DIR/` -> Linux `/run/user/$UID/` -> macOS `$TMPDIR` -> user cache dir `homie/` (not configurable) |
 
 `.homierc` keys (see [docs/homierc.md](docs/homierc.md)):
 
@@ -70,7 +71,7 @@ Multi-select in the history UI: Tab pins items; confirmed selection is joined wi
 | `prompt_position` | `top` or `bottom` |
 | `preview_width_percent` | Preview pane width 1–99 |
 | `preview_line_wrap` | Soft-wrap preview lines |
-| `verbose` / `log_file` | Diagnostics and log path |
+| `log_file` | Log path (default under XDG state dir); `/dev/null` disables |
 
 CLI overrides: `history --limit`, `--matches`, `--wrap` override config for that run. `--paste` is CLI-only.
 
@@ -80,7 +81,7 @@ Cleanup on daemon start: if `ttl > 0`, drop rows older than `ttl` days; else whe
 
 | Path | Responsibility |
 |------|----------------|
-| `main.go` | Entrypoint → `cmd.Execute()` |
+| `main.go` | Entrypoint -> `cmd.Execute()` |
 | `cmd/` | Cobra commands; wires config to packages |
 | `internal/clipboard` | Watch clipboard changes; write selection |
 | `internal/config` | Load `.homierc`, resolve DB/PID/log paths |
@@ -120,6 +121,8 @@ Package-scoped iteration: `go test ./internal/storage/`.
 - Confusing TTL cleanup (`ttl > 0`) with size-based cleanup (`threshold` / `keep`).
 - Looking for config under the DB directory — config is `~/.homierc`, DB is under XDG config `homie/`.
 - Forgetting CGO / a real display when running clipboard or history paths.
+- Putting clipboard text, or anything derived from it (hashes, prefixes), into log lines or errors. Lengths, ids and counts are fine.
+- Expecting a `verbose` key. It was removed: logging always goes to the log file, and a command's final error also goes to stderr.
 
 ## Suggested agent workflow
 

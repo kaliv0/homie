@@ -115,6 +115,8 @@ You can tweak and customize those in your `.bashrc`, `.zshrc`, and `.tmux.conf` 
 
 Currently <i>homie</i> supports Linux (with X11 or Wayland) and macOS. Shell key bindings work with `bash`, `zsh`, and `tmux`.<br>
 
+<i>homie</i> skips saving passwords only when the source app (e.g. a password manager) marks them as sensitive. Anything else you copy, including tokens or passwords from files, is stored as plain text in the history database. More advanced safety features (encryption, per-item TTL for secrets, etc.) are currently not supported.<br>
+
 <p align="center">
   <img src="https://github.com/kaliv0/homie/blob/main/assets/doh.gif?raw=true" width="300" alt="D'OH">
 </p>

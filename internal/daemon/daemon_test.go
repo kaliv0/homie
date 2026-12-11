@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -116,6 +117,37 @@ func TestStatus_UnlockedPidfile(t *testing.T) {
 				t.Fatalf("expected stale pidfile to remain: %v", err)
 			}
 		})
+	}
+}
+
+func TestSocketReady(t *testing.T) {
+	cfg, _ := setup(t)
+
+	if SocketReady(cfg) {
+		t.Fatal("expected SocketReady false with no socket")
+	}
+
+	// Regular file at the socket path does not count.
+	if err := os.WriteFile(cfg.SocketPath(), []byte("x"), 0o600); err != nil {
+		t.Fatalf("WriteFile() failed: %v", err)
+	}
+	if SocketReady(cfg) {
+		t.Fatal("expected SocketReady false for non-socket file")
+	}
+	_ = os.Remove(cfg.SocketPath())
+
+	ln, err := net.Listen("unix", cfg.SocketPath())
+	if err != nil {
+		t.Fatalf("Listen() failed: %v", err)
+	}
+	if !SocketReady(cfg) {
+		t.Fatal("expected SocketReady true while listening")
+	}
+	_ = ln.Close()
+
+	// Leftover sock inode with no listener is not ready.
+	if SocketReady(cfg) {
+		t.Fatal("expected SocketReady false for stale socket file")
 	}
 }
 

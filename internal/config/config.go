@@ -41,7 +41,8 @@ const (
 	dbSubdirName  = "homie"
 	dbFileName    = "homie.db"
 
-	pidFileName = "homie.pid"
+	pidFileName    = "homie.pid" // TODO: remove from user config
+	socketFileName = "homie.sock"
 
 	confFileName = ".homierc"
 	confFileType = "yaml"
@@ -117,6 +118,11 @@ func (c *Config) PreparePIDFile() error {
 		return fmt.Errorf("failed to create pidfile directory: %w", err)
 	}
 	return nil
+}
+
+// SocketPath is the daemon Unix socket, next to the pidfile.
+func (c *Config) SocketPath() string {
+	return filepath.Join(filepath.Dir(c.PIDFile), socketFileName)
 }
 
 func (c *Config) resolvePaths() {

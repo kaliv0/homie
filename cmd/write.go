@@ -25,8 +25,8 @@ var writeCmd = &cobra.Command{
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
-		// pushe selection to the system clipboard -> daemon watch path persists
-		return clipboard.WriteSelection(text)
+		// daemon owns the selection and persists to the DB
+		return clipboard.WriteSelection(cfg.SocketPath(), text)
 	},
 }
 

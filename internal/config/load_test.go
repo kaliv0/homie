@@ -441,6 +441,13 @@ func TestResolvePIDFileDefault_fallbacks(t *testing.T) {
 	})
 }
 
+func TestSocketPath_nextToPIDFile(t *testing.T) {
+	cfg := &Config{PIDFile: "/run/user/1000/homie.pid"}
+	if got, want := cfg.SocketPath(), "/run/user/1000/homie.sock"; got != want {
+		t.Fatalf("SocketPath() = %q, want %q", got, want)
+	}
+}
+
 func TestPreparePIDFile_createsParentDir(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "homie.pid")
 	cfg := Parse(viperFromYAML(t, "pid_file: "+path+"\n"))

@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,12 +18,13 @@ import (
 )
 
 const (
-	pidFileFlags  = os.O_CREATE | os.O_RDWR
-	pidFilePerm   = 0o600
-	pollInterval  = 100 * time.Millisecond
-	daemonTimeout = 3 * time.Second
-	daemonArg     = "run"
-	daemonBase    = "homie"
+	pidFileFlags      = os.O_CREATE | os.O_RDWR
+	pidFilePerm       = 0o600
+	pollInterval      = 100 * time.Millisecond
+	daemonTimeout     = 3 * time.Second
+	socketDialTimeout = 100 * time.Millisecond
+	daemonArg         = "run"
+	daemonBase        = "homie"
 )
 
 // ErrAlreadyRunning is returned when another daemon holds the pidfile lock.
@@ -113,6 +115,17 @@ func Status(cfg *config.Config) (bool, int, error) {
 	return false, 0, nil
 }
 
+// SocketReady reports whether something is accepting on the daemon IPC socket.
+// A leftover sock file with no listener is not ready.
+func SocketReady(cfg *config.Config) bool {
+	conn, err := net.DialTimeout("unix", cfg.SocketPath(), socketDialTimeout)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 // Stop sends SIGTERM to the running daemon and waits until it releases the pidfile lock.
 func Stop(cfg *config.Config) error {
 	running, pid, err := Status(cfg)
@@ -134,7 +147,7 @@ func Stop(cfg *config.Config) error {
 	return waitUntilStopped(cfg)
 }
 
-// Start spawns binary args in a new session and waits until the daemon holds the pidfile lock.
+// Start spawns binary args in a new session and waits until the daemon is ready.
 func Start(cfg *config.Config, binary string, args ...string) error {
 	cmd := exec.Command(binary, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -150,21 +163,31 @@ func Start(cfg *config.Config, binary string, args ...string) error {
 }
 
 func waitUntilStopped(cfg *config.Config) error {
-	return waitForStatus(cfg, false, "stop")
+	return waitUntil("stop", func() (bool, error) {
+		running, _, err := Status(cfg)
+		return !running, err
+	})
 }
 
 func waitUntilRunning(cfg *config.Config) error {
-	return waitForStatus(cfg, true, "start")
+	// Need the socket too: pidfile is locked before Listen.
+	return waitUntil("start", func() (bool, error) {
+		running, _, err := Status(cfg)
+		if err != nil || !running {
+			return false, err
+		}
+		return SocketReady(cfg), nil
+	})
 }
 
-func waitForStatus(cfg *config.Config, shouldRun bool, action string) error {
+func waitUntil(action string, ready func() (bool, error)) error {
 	deadline := time.Now().Add(daemonTimeout)
 	for time.Now().Before(deadline) {
-		running, _, err := Status(cfg)
+		ok, err := ready()
 		if err != nil {
 			return err
 		}
-		if running == shouldRun {
+		if ok {
 			return nil
 		}
 		time.Sleep(pollInterval)

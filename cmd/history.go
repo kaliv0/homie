@@ -31,7 +31,7 @@ var (
 				return nil
 			}
 
-			if err = clipboard.WriteSelection(output); err != nil {
+			if err = clipboard.WriteSelection(cfg.SocketPath(), output); err != nil {
 				return err
 			}
 

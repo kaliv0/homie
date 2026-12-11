@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -13,6 +14,7 @@ import (
 	"github.com/kaliv0/homie/internal/clipboard"
 	"github.com/kaliv0/homie/internal/config"
 	"github.com/kaliv0/homie/internal/daemon"
+	"github.com/kaliv0/homie/internal/ipc"
 	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
 )
@@ -93,8 +95,12 @@ var (
 			if err != nil {
 				return err
 			}
-			if running {
+			if running && daemon.SocketReady(cfg) {
 				fmt.Printf("running (pid %d)\n", pid)
+				return nil
+			}
+			if running {
+				fmt.Printf("running (pid %d) but socket missing. Run: 'homie restart'\n", pid)
 				return nil
 			}
 			fmt.Println("not running")
@@ -118,27 +124,11 @@ func runProcess(cfg *config.Config) error {
 		}
 	}()
 
-	db, err := openDB()
+	db, err := openDaemonDB()
 	if err != nil {
 		return err
 	}
 	defer closeDB(db)
-
-	if err := db.AutoMigrate(); err != nil {
-		return err
-	}
-	if err := db.SetDBFilesPermissions(); err != nil {
-		return err
-	}
-
-	cleanup := storage.CleanupConfig{
-		TTL:       cfg.TTL,
-		Keep:      cfg.Keep,
-		Threshold: cfg.Threshold,
-	}
-	if err := storage.CleanOldHistory(db, cleanup); err != nil {
-		log.Println(err)
-	}
 
 	// Ignore SIGHUP so the daemon survives terminal/session closure (e.g. tmux exit)
 	signal.Ignore(syscall.SIGHUP)
@@ -148,7 +138,36 @@ func runProcess(cfg *config.Config) error {
 	if err := gclip.Init(); err != nil {
 		return fmt.Errorf("failed to initialize clipboard: %w", err)
 	}
-	return clipboard.TrackClipboard(ctx, db, gclip.Watch(ctx, gclip.FmtText))
+
+	// Bind before cleanup -> homie start sees the socket in time.
+	sockPath := cfg.SocketPath()
+	ln, err := ipc.Listen(sockPath)
+	if err != nil {
+		return err
+	}
+
+	watcher := &clipboard.Watcher{}
+	writer := clipboard.NewHistoryWriter(db, stop)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := ipc.Serve(ctx, ln, sockPath, clipboard.HandleSelection(watcher, writer)); err != nil {
+			log.Println(err)
+		}
+	})
+
+	if err := storage.CleanOldHistory(db, storage.CleanupConfig{
+		TTL: cfg.TTL, Keep: cfg.Keep, Threshold: cfg.Threshold,
+	}); err != nil {
+		log.Println(err)
+	}
+
+	err = clipboard.TrackClipboard(ctx, writer, watcher.Watch(ctx))
+	stop()
+	wg.Wait()
+	if err == nil {
+		err = writer.Err() // non-zero exit when saves kept failing
+	}
+	return err
 }
 
 func init() {

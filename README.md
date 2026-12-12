@@ -63,7 +63,7 @@ Deletes all items from the `homie.db` store
 ---
 
 <p align="center">
-  <img src="https://github.com/kaliv0/homie/blob/main/assets/demo.png?raw=true" alt="Demo">
+  <img src="./assets/demo.png?raw=true" alt="Demo">
 </p>
 
 ---

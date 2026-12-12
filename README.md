@@ -50,6 +50,11 @@ Opens a preview window of the copied chronology.<br>
 The history window comes with integrated fuzzy search that checks the loaded records against a desired pattern.<br>
 If nothing is found, <i>homie</i> pulls more (paginated) records from the database.<br>
 <br>
+
+<p align="center">
+  <img src="./assets/demo.png?raw=true" alt="Demo">
+</p>
+
 After selecting a record and closing the window, <i>homie</i> puts the text inside the clipboard (ready to be pasted wherever needed).<br>
 (NB: You can select multiple items by pinning them with the <i>tab</i> key. They will be added to your clipboard buffer as a single string separated by spaces.)<br>
 To paste the text directly in your terminal run the `history` command with <i>--paste</i>.<br>
@@ -59,12 +64,6 @@ homie clear
 ```
 
 Deletes all items from the `homie.db` store
-
----
-
-<p align="center">
-  <img src="./assets/demo.png?raw=true" alt="Demo">
-</p>
 
 ---
 

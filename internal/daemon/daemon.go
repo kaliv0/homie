@@ -55,7 +55,7 @@ func Acquire() (*Lock, error) {
 		return nil, err
 	}
 
-	// acquire lock -> retry: a concurrent Status probe holds it for a moment
+	// acquire lock, retrying while a Status probe briefly holds it
 	if err = retry(func() error {
 		return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	}); err != nil {
@@ -107,7 +107,7 @@ func Status() (bool, int, error) {
 		}
 	}()
 
-	// LOCK_SH -> concurrent Status probes don't block each other, a daemon's LOCK_EX still blocks them
+	// shared lock: probes don't block each other, but a daemon's exclusive lock blocks them
 	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			// retry: a starting daemon truncates the pidfile before it writes its pid

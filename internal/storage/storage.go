@@ -2,9 +2,7 @@ package storage
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -79,7 +77,7 @@ func (r *Repository) AutoMigrate() error {
 		CREATE TABLE IF NOT EXISTS clipboard_items (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			clip_text TEXT NOT NULL,
-			text_hash TEXT NOT NULL,
+			text_hash TEXT NOT NULL UNIQUE,
 			time_stamp DATETIME NOT NULL
 		)
 	`)
@@ -87,10 +85,7 @@ func (r *Repository) AutoMigrate() error {
 		return fmt.Errorf("failed to create clipboard_items table: %w", err)
 	}
 	// Create index on time_stamp for better query performance
-	_, err = r.db.Exec(`
-		CREATE INDEX IF NOT EXISTS idx_time_stamp ON clipboard_items(time_stamp);
-		CREATE INDEX IF NOT EXISTS idx_text_hash ON clipboard_items(text_hash)
-	`)
+	_, err = r.db.Exec(`CREATE INDEX IF NOT EXISTS idx_time_stamp ON clipboard_items(time_stamp)`)
 	if err != nil {
 		return fmt.Errorf("failed to create index idx_time_stamp on clipboard_items: %w", err)
 	}
@@ -131,36 +126,13 @@ func (r *Repository) Read(offset, limit int) ([]ClipboardItem, error) {
 // Write inserts a new clipboard item or updates timestamp if it already exists.
 func (r *Repository) Write(item []byte) error {
 	sum := sha256.Sum256(item)
-	textHash := hex.EncodeToString(sum[:])
-
-	var existingItem ClipboardItem
-	err := r.db.Get(&existingItem, `
-		SELECT id, clip_text, text_hash, time_stamp
-		FROM clipboard_items
-		WHERE text_hash = ?
-	`, textHash)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		_, err = r.db.Exec(`
-			INSERT INTO clipboard_items (clip_text, text_hash, time_stamp)
-			VALUES (?, ?, ?)
-		`, string(item), textHash, time.Now())
-		if err != nil {
-			return fmt.Errorf("failed to insert clipboard item (length=%d): %w", len(item), err)
-		}
-		return nil
-	}
+	_, err := r.db.Exec(`
+		INSERT INTO clipboard_items (clip_text, text_hash, time_stamp)
+		VALUES (?, ?, ?)
+		ON CONFLICT(text_hash) DO UPDATE SET time_stamp = excluded.time_stamp
+	`, string(item), hex.EncodeToString(sum[:]), time.Now())
 	if err != nil {
-		return fmt.Errorf("failed to check for existing clipboard item: %w", err)
-	}
-
-	_, err = r.db.Exec(`
-		UPDATE clipboard_items
-		SET time_stamp = ?
-		WHERE id = ?
-	`, time.Now(), existingItem.ID)
-	if err != nil {
-		return fmt.Errorf("failed to update timestamp for clipboard item (id=%d): %w", existingItem.ID, err)
+		return fmt.Errorf("failed to save clipboard item (length=%d): %w", len(item), err)
 	}
 	return nil
 }

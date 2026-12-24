@@ -185,7 +185,7 @@ func TestAcquire_WaitsOutBriefLock(t *testing.T) {
 
 func TestStatus_WaitsForPid(t *testing.T) {
 	path, _ := setup(t)
-	unlock := holdLock(t, path) // locked + empty -> a daemon between Truncate and writing its pid
+	unlock := holdLock(t, path) // locked and empty, like a daemon between Truncate and writing its pid
 	t.Cleanup(unlock)
 	time.AfterFunc(lockWait/3, func() { // no t.Fatal off the test goroutine
 		_ = os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getpid()), pidFilePerm)

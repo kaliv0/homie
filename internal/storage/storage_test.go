@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -170,13 +171,25 @@ func TestAutoMigrate(t *testing.T) {
 	for _, obj := range []struct{ kind, name string }{
 		{"table", "clipboard_items"},
 		{"index", "idx_time_stamp"},
-		{"index", "idx_text_hash"},
 	} {
 		var name string
 		err := repo.db.Get(&name, `SELECT name FROM sqlite_master WHERE type = ? AND name = ?`, obj.kind, obj.name)
 		if err != nil {
 			t.Errorf("expected %s %s to exist: %v", obj.kind, obj.name, err)
 		}
+	}
+}
+
+func TestAutoMigrate_UniqueTextHash(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	insertItem(t, repo, "dup", time.Now())
+
+	_, err := repo.db.Exec(
+		`INSERT INTO clipboard_items (clip_text, text_hash, time_stamp) VALUES (?, ?, ?)`,
+		"dup", "hash-dup", time.Now())
+	if err == nil {
+		t.Fatal("expected UNIQUE constraint error for a repeated text_hash, got nil")
 	}
 }
 
@@ -260,6 +273,26 @@ func TestWrite_Deduplication(t *testing.T) {
 	}
 	if !items[0].TimeStamp.After(ts1) {
 		t.Errorf("expected updated timestamp to be after original: %v vs %v", items[0].TimeStamp, ts1)
+	}
+}
+
+func TestWrite_ConcurrentSameText(t *testing.T) {
+	t.Parallel()
+	for round := range 20 {
+		repo := setupTestDB(t)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 8 {
+			wg.Go(func() {
+				<-start
+				if err := repo.Write([]byte("same")); err != nil {
+					t.Errorf("round %d: Write() failed: %v", round, err)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		assertCount(t, repo, 1)
 	}
 }
 

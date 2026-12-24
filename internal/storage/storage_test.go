@@ -38,7 +38,7 @@ func insertItem(t *testing.T, repo *Repository, text string, ts time.Time) {
 	t.Helper()
 	_, err := repo.db.Exec(
 		`INSERT INTO clipboard_items (clip_text, text_hash, time_stamp) VALUES (?, ?, ?)`,
-		text, hashOf(text), ts)
+		text, hashOf(text), ts.UnixNano())
 	if err != nil {
 		t.Fatalf("insertItem(%q) failed: %v", text, err)
 	}
@@ -193,7 +193,7 @@ func TestAutoMigrate_UniqueTextHash(t *testing.T) {
 
 	_, err := repo.db.Exec(
 		`INSERT INTO clipboard_items (clip_text, text_hash, time_stamp) VALUES (?, ?, ?)`,
-		"dup", hashOf("dup"), time.Now())
+		"dup", hashOf("dup"), time.Now().UnixNano())
 	if err == nil {
 		t.Fatal("expected UNIQUE constraint error for a repeated text_hash, got nil")
 	}
@@ -277,7 +277,7 @@ func TestWrite_Deduplication(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("expected 1 item after dedup, got %d", len(items))
 	}
-	if !items[0].TimeStamp.After(ts1) {
+	if items[0].TimeStamp <= ts1 {
 		t.Errorf("expected updated timestamp to be after original: %v vs %v", items[0].TimeStamp, ts1)
 	}
 }
@@ -319,6 +319,18 @@ func TestRead_Ordering(t *testing.T) {
 	seedItems(t, repo, 3)
 
 	assertClipTexts(t, mustRead(t, repo, nil, 10), []string{"item-2", "item-1", "item-0"})
+}
+
+func TestRead_OrderingAcrossDST(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	// after clocks go back, a later item can have an earlier wall time: 03:30 EEST, then 02:45 EET
+	before := time.Date(2026, 10, 25, 3, 30, 0, 0, time.FixedZone("EEST", 3*60*60))
+	after := before.Add(15 * time.Minute).In(time.FixedZone("EET", 2*60*60))
+	insertItem(t, repo, "before", before)
+	insertItem(t, repo, "after", after)
+
+	assertClipTexts(t, mustRead(t, repo, nil, 10), []string{"after", "before"})
 }
 
 func TestRead_Limits(t *testing.T) {
@@ -472,6 +484,19 @@ func TestDeleteOldest(t *testing.T) {
 			assertCount(t, repo, tt.wantCount)
 		})
 	}
+}
+
+func TestDeleteOldest_Boundary(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	cutoff := time.Now().AddDate(0, 0, -7)
+	insertItem(t, repo, "just-inside", cutoff.Add(time.Minute))
+	insertItem(t, repo, "just-outside", cutoff.Add(-time.Minute))
+
+	if err := repo.DeleteOldest(7); err != nil {
+		t.Fatalf("DeleteOldest(7) failed: %v", err)
+	}
+	assertClipTexts(t, mustRead(t, repo, nil, 10), []string{"just-inside"})
 }
 
 func TestReset(t *testing.T) {

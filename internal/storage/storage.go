@@ -26,10 +26,10 @@ const dbFilePerm = 0o600
 
 // ClipboardItem represents a clipboard entry persisted in the database.
 type ClipboardItem struct {
-	ID        int       `db:"id"`
-	ClipText  string    `db:"clip_text"`
-	TextHash  string    `db:"text_hash"`
-	TimeStamp time.Time `db:"time_stamp"`
+	ID        int    `db:"id"`
+	ClipText  string `db:"clip_text"`
+	TextHash  string `db:"text_hash"`
+	TimeStamp int64  `db:"time_stamp"` // unix nanoseconds
 }
 
 // Repository wraps database access for clipboard items.
@@ -78,7 +78,7 @@ func (r *Repository) AutoMigrate() error {
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			clip_text TEXT NOT NULL,
 			text_hash TEXT NOT NULL UNIQUE,
-			time_stamp DATETIME NOT NULL
+			time_stamp INTEGER NOT NULL
 		)
 	`)
 	if err != nil {
@@ -137,7 +137,7 @@ func (r *Repository) Write(item []byte) error {
 		INSERT INTO clipboard_items (clip_text, text_hash, time_stamp)
 		VALUES (?, ?, ?)
 		ON CONFLICT(text_hash) DO UPDATE SET time_stamp = excluded.time_stamp
-	`, string(item), hex.EncodeToString(sum[:]), time.Now())
+	`, string(item), hex.EncodeToString(sum[:]), time.Now().UnixNano())
 	if err != nil {
 		return fmt.Errorf("failed to save clipboard item (length=%d): %w", len(item), err)
 	}
@@ -162,10 +162,11 @@ func (r *Repository) DeleteExcess(deleteCount int) error {
 
 // DeleteOldest removes records older than the given TTL.
 func (r *Repository) DeleteOldest(ttl int) error {
-	_, err := r.db.Exec(`
-		DELETE FROM clipboard_items
-		WHERE time_stamp < datetime('now', concat(?, ' days'), 'localtime')
-	`, "-"+strconv.Itoa(ttl))
+	if ttl <= 0 {
+		return nil
+	}
+	cutoff := time.Now().AddDate(0, 0, -ttl).UnixNano()
+	_, err := r.db.Exec(`DELETE FROM clipboard_items WHERE time_stamp < ?`, cutoff)
 	if err != nil {
 		return fmt.Errorf("failed to delete oldest clipboard items (ttl=%d days): %w", ttl, err)
 	}

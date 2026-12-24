@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/kaliv0/homie/internal/config"
 )
@@ -81,6 +83,59 @@ func TestAcquire_Release(t *testing.T) {
 	}
 }
 
+func TestRelease_KeepsEmptyPidfile(t *testing.T) {
+	path, _ := setup(t)
+
+	lock, err := Acquire()
+	if err != nil {
+		t.Fatalf("Acquire() failed: %v", err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatalf("Release() failed: %v", err)
+	}
+
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("expected pidfile to remain after Release: %v", err)
+	}
+	if fi.Size() != 0 {
+		t.Fatalf("expected empty pidfile after Release, got %d bytes", fi.Size())
+	}
+}
+
+// TestRelease_RestartRace covers a new daemon that opens the pidfile while the old one is releasing it.
+func TestRelease_RestartRace(t *testing.T) {
+	path, _ := setup(t)
+
+	old, err := Acquire()
+	if err != nil {
+		t.Fatalf("Acquire() failed: %v", err)
+	}
+	next, err := os.OpenFile(path, pidFileFlags, pidFilePerm) // new daemon opened the pidfile
+	if err != nil {
+		t.Fatalf("open pidfile: %v", err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+
+	if err := old.Release(); err != nil {
+		t.Fatalf("Release() failed: %v", err)
+	}
+	if err := syscall.Flock(int(next.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("new daemon flock: %v", err)
+	}
+	if _, err := fmt.Fprintf(next, "%d\n", os.Getpid()); err != nil {
+		t.Fatalf("write pid: %v", err)
+	}
+
+	running, pid, err := Status()
+	if err != nil {
+		t.Fatalf("Status() failed: %v", err)
+	}
+	if !running || pid != os.Getpid() {
+		t.Fatalf("expected new daemon running with pid %d, got running=%v pid=%d", os.Getpid(), running, pid)
+	}
+}
+
 func TestAcquire_AlreadyRunning(t *testing.T) {
 	setup(t)
 
@@ -93,6 +148,87 @@ func TestAcquire_AlreadyRunning(t *testing.T) {
 	_, err = Acquire()
 	if !errors.Is(err, ErrAlreadyRunning) {
 		t.Fatalf("expected ErrAlreadyRunning, got %v", err)
+	}
+}
+
+// holdLock takes LOCK_EX on path through its own fd, like a Status probe or a running daemon.
+// The returned func unlocks and closes it.
+func holdLock(t *testing.T, path string) func() {
+	t.Helper()
+	f, err := os.OpenFile(path, pidFileFlags, pidFilePerm)
+	if err != nil {
+		t.Fatalf("open pidfile: %v", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		t.Fatalf("flock pidfile: %v", err)
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}
+}
+
+func TestAcquire_WaitsOutBriefLock(t *testing.T) {
+	path, _ := setup(t)
+	unlock := holdLock(t, path)
+	time.AfterFunc(lockWait/3, unlock)
+
+	lock, err := Acquire()
+	if err != nil {
+		t.Fatalf("Acquire() during a brief lock failed: %v", err)
+	}
+	if err := lock.Release(); err != nil {
+		t.Fatalf("Release() failed: %v", err)
+	}
+}
+
+func TestStatus_WaitsForPid(t *testing.T) {
+	path, _ := setup(t)
+	unlock := holdLock(t, path) // locked + empty -> a daemon between Truncate and writing its pid
+	t.Cleanup(unlock)
+	time.AfterFunc(lockWait/3, func() { // no t.Fatal off the test goroutine
+		_ = os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getpid()), pidFilePerm)
+	})
+
+	running, pid, err := Status()
+	if err != nil {
+		t.Fatalf("Status() on a pidfile filled late failed: %v", err)
+	}
+	if !running || pid != os.Getpid() {
+		t.Fatalf("expected running with pid %d, got running=%v pid=%d", os.Getpid(), running, pid)
+	}
+}
+
+func TestStatus_LockedEmptyPidfile(t *testing.T) {
+	path, _ := setup(t)
+	t.Cleanup(holdLock(t, path))
+
+	if _, _, err := Status(); err == nil {
+		t.Fatal("expected error for a pidfile that stays empty, got nil")
+	}
+}
+
+func TestStatus_ConcurrentProbe(t *testing.T) {
+	path, _ := setup(t)
+	writePIDFile(t, path, deadPID) // stale pidfile left by a crashed daemon
+
+	// another Status probe in flight holds a shared lock
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open pidfile: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		t.Fatalf("flock pidfile: %v", err)
+	}
+
+	running, _, err := Status()
+	if err != nil {
+		t.Fatalf("Status() failed: %v", err)
+	}
+	if running {
+		t.Fatal("expected not running: a concurrent probe is not a daemon")
 	}
 }
 

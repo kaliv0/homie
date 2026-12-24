@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -40,16 +42,15 @@ type Repository struct {
 
 // NewRepository opens the SQLite database at dbPath.
 func NewRepository(dbPath string) (*Repository, error) {
-	// create db if not exists
-	db, err := sqlx.Connect("sqlite3", dbPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to database at %q: %w", dbPath, err)
+	// mattn/go-sqlite3 splits the DSN at the first '?', so such a path would corrupt the options.
+	if strings.ContainsRune(dbPath, '?') {
+		return nil, fmt.Errorf("database path %q must not contain '?'", dbPath)
 	}
 
-	// verify connection
-	if err = db.Ping(); err != nil {
-		closeErr := db.Close()
-		return nil, errors.Join(fmt.Errorf("failed to ping database at %q: %w", dbPath, err), closeErr)
+	// create db if not exists
+	db, err := sqlx.Connect("sqlite3", dsn(dbPath))
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to database at %q: %w", dbPath, err)
 	}
 
 	// set SQLite connection pool settings suited for a single-file DB
@@ -58,21 +59,18 @@ func NewRepository(dbPath string) (*Repository, error) {
 	db.SetConnMaxLifetime(connMaxTimespan)
 	db.SetConnMaxIdleTime(connMaxTimespan)
 
-	// set SQLite pragmas
-	pragmas := []string{
-		fmt.Sprintf(`PRAGMA busy_timeout = %d`, dbBusyTimeout.Milliseconds()),
-		fmt.Sprintf(`PRAGMA journal_mode = %s`, journalMode),
-		fmt.Sprintf(`PRAGMA synchronous = %s`, dbSync),
-	}
-
-	for _, pragma := range pragmas {
-		if _, err = db.Exec(pragma); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("failed to set pragma %q: %w", pragma, err)
-		}
-	}
-
 	return &Repository{db, dbPath}, nil
+}
+
+// dsn builds the connection string for dbPath. busy_timeout and synchronous are per-connection
+// settings, so they go in the DSN: the driver then applies them to every connection the pool opens,
+// not only to the first one.
+func dsn(dbPath string) string {
+	params := url.Values{}
+	params.Set("_busy_timeout", strconv.FormatInt(dbBusyTimeout.Milliseconds(), 10))
+	params.Set("_journal_mode", journalMode)
+	params.Set("_synchronous", dbSync)
+	return dbPath + "?" + params.Encode()
 }
 
 // AutoMigrate creates the clipboard_items table if it doesn't exist.

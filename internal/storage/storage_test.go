@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -107,6 +109,57 @@ func TestNewRepository_InvalidPath(t *testing.T) {
 	_, err := NewRepository("/nonexistent/path/to/db.sqlite")
 	if err == nil {
 		t.Fatal("expected error for invalid path, got nil")
+	}
+}
+
+func TestNewRepository_PragmasPerConnection(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	ctx := context.Background()
+
+	conns := make([]*sql.Conn, 0, maxDbConnections)
+	for range maxDbConnections {
+		conn, err := repo.db.Conn(ctx)
+		if err != nil {
+			t.Fatalf("Conn() failed: %v", err)
+		}
+		conns = append(conns, conn)
+	}
+	defer func() {
+		for _, conn := range conns {
+			_ = conn.Close()
+		}
+	}()
+
+	for i, conn := range conns {
+		var busyTimeout, synchronous int
+		var journal string
+		if err := conn.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&busyTimeout); err != nil {
+			t.Fatalf("conn %d: PRAGMA busy_timeout failed: %v", i, err)
+		}
+		if err := conn.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&synchronous); err != nil {
+			t.Fatalf("conn %d: PRAGMA synchronous failed: %v", i, err)
+		}
+		if err := conn.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&journal); err != nil {
+			t.Fatalf("conn %d: PRAGMA journal_mode failed: %v", i, err)
+		}
+		if want := int(dbBusyTimeout.Milliseconds()); busyTimeout != want {
+			t.Errorf("conn %d: busy_timeout = %d, want %d", i, busyTimeout, want)
+		}
+		if synchronous != 1 { // NORMAL
+			t.Errorf("conn %d: synchronous = %d, want 1 (NORMAL)", i, synchronous)
+		}
+		if !strings.EqualFold(journal, journalMode) {
+			t.Errorf("conn %d: journal_mode = %q, want %q", i, journal, journalMode)
+		}
+	}
+}
+
+func TestNewRepository_PathWithQuestionMark(t *testing.T) {
+	t.Parallel()
+	_, err := NewRepository(filepath.Join(t.TempDir(), "odd?.db"))
+	if err == nil {
+		t.Fatal("expected error for path containing '?', got nil")
 	}
 }
 

@@ -153,6 +153,7 @@ func runProcess(cfg *config.Config) error {
 	}
 
 	err = clipboard.TrackClipboard(ctx, writer, watcher.Watch(ctx))
+	// cancel ctx so ipc.Serve exits even when TrackClipboard returned on its own
 	stop()
 	wg.Wait()
 	if err == nil {

@@ -38,10 +38,16 @@ func insertItem(t *testing.T, repo *Repository, text string, ts time.Time) {
 	t.Helper()
 	_, err := repo.db.Exec(
 		`INSERT INTO clipboard_items (clip_text, text_hash, time_stamp) VALUES (?, ?, ?)`,
-		text, "hash-"+text, ts)
+		text, hashOf(text), ts)
 	if err != nil {
 		t.Fatalf("insertItem(%q) failed: %v", text, err)
 	}
+}
+
+// hashOf returns the text_hash Write stores for text.
+func hashOf(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
 }
 
 // seedItems inserts item-0..item-(n-1) with timestamps spaced 1s apart -> item-(n-1) is newest.
@@ -75,11 +81,11 @@ func assertCount(t *testing.T, repo *Repository, expected int) {
 }
 
 // mustRead calls repo.Read and fails the test on error.
-func mustRead(t *testing.T, repo *Repository, offset, limit int) []ClipboardItem {
+func mustRead(t *testing.T, repo *Repository, after *ClipboardItem, limit int) []ClipboardItem {
 	t.Helper()
-	items, err := repo.Read(offset, limit)
+	items, err := repo.Read(after, limit)
 	if err != nil {
-		t.Fatalf("Read(%d, %d) failed: %v", offset, limit, err)
+		t.Fatalf("Read(limit=%d) failed: %v", limit, err)
 	}
 	return items
 }
@@ -187,7 +193,7 @@ func TestAutoMigrate_UniqueTextHash(t *testing.T) {
 
 	_, err := repo.db.Exec(
 		`INSERT INTO clipboard_items (clip_text, text_hash, time_stamp) VALUES (?, ?, ?)`,
-		"dup", "hash-dup", time.Now())
+		"dup", hashOf("dup"), time.Now())
 	if err == nil {
 		t.Fatal("expected UNIQUE constraint error for a repeated text_hash, got nil")
 	}
@@ -250,7 +256,7 @@ func TestWrite(t *testing.T) {
 			}
 			want := slices.Clone(tt.texts)
 			slices.Reverse(want) // Read is newest-first
-			assertClipTexts(t, mustRead(t, repo, 0, len(want)+1), want)
+			assertClipTexts(t, mustRead(t, repo, nil, len(want)+1), want)
 		})
 	}
 }
@@ -262,12 +268,12 @@ func TestWrite_Deduplication(t *testing.T) {
 	if err := repo.Write([]byte("same")); err != nil {
 		t.Fatalf("first Write() failed: %v", err)
 	}
-	ts1 := mustRead(t, repo, 0, 10)[0].TimeStamp
+	ts1 := mustRead(t, repo, nil, 10)[0].TimeStamp
 
 	if err := repo.Write([]byte("same")); err != nil {
 		t.Fatalf("second Write() failed: %v", err)
 	}
-	items := mustRead(t, repo, 0, 10)
+	items := mustRead(t, repo, nil, 10)
 	if len(items) != 1 {
 		t.Fatalf("expected 1 item after dedup, got %d", len(items))
 	}
@@ -312,7 +318,7 @@ func TestRead_Ordering(t *testing.T) {
 	repo := setupTestDB(t)
 	seedItems(t, repo, 3)
 
-	assertClipTexts(t, mustRead(t, repo, 0, 10), []string{"item-2", "item-1", "item-0"})
+	assertClipTexts(t, mustRead(t, repo, nil, 10), []string{"item-2", "item-1", "item-0"})
 }
 
 func TestRead_Limits(t *testing.T) {
@@ -320,16 +326,13 @@ func TestRead_Limits(t *testing.T) {
 	tests := []struct {
 		name     string
 		numItems int
-		offset   int
 		limit    int
 		wantLen  int
 	}{
-		{"zero limit", 3, 0, 0, 0},
-		{"limit one", 5, 0, 1, 1},
-		{"limit larger than count", 3, 0, 100, 3},
-		{"offset beyond count", 3, 10, 5, 0},
-		{"offset partial", 5, 3, 10, 2},
-		{"empty table", 0, 0, 10, 0},
+		{"zero limit", 3, 0, 0},
+		{"limit one", 5, 1, 1},
+		{"limit larger than count", 3, 100, 3},
+		{"empty table", 0, 10, 0},
 	}
 
 	for _, tt := range tests {
@@ -338,11 +341,74 @@ func TestRead_Limits(t *testing.T) {
 			repo := setupTestDB(t)
 			seedItems(t, repo, tt.numItems)
 
-			if items := mustRead(t, repo, tt.offset, tt.limit); len(items) != tt.wantLen {
+			if items := mustRead(t, repo, nil, tt.limit); len(items) != tt.wantLen {
 				t.Errorf("expected %d items, got %d", tt.wantLen, len(items))
 			}
 		})
 	}
+}
+
+func TestRead_After(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	seedItems(t, repo, 5)
+
+	page1 := mustRead(t, repo, nil, 2)
+	assertClipTexts(t, page1, []string{"item-4", "item-3"})
+	page2 := mustRead(t, repo, &page1[1], 2)
+	assertClipTexts(t, page2, []string{"item-2", "item-1"})
+	page3 := mustRead(t, repo, &page2[1], 2)
+	assertClipTexts(t, page3, []string{"item-0"})
+	assertClipTexts(t, mustRead(t, repo, &page3[0], 2), nil)
+}
+
+// TestRead_AfterWithChanges changes history between pages, like the daemon while the finder is open.
+func TestRead_AfterWithChanges(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		change func(t *testing.T, repo *Repository)
+		want   []string
+	}{
+		{"new item", func(t *testing.T, repo *Repository) {
+			insertItem(t, repo, "new", time.Now().Add(time.Hour))
+		}, []string{"item-2", "item-1", "item-0"}},
+		{"older item copied again", func(t *testing.T, repo *Repository) {
+			if err := repo.Write([]byte("item-1")); err != nil {
+				t.Fatalf("Write() failed: %v", err)
+			}
+		}, []string{"item-2", "item-0"}},
+		{"newest items deleted", func(t *testing.T, repo *Repository) {
+			if _, err := repo.db.Exec(`DELETE FROM clipboard_items WHERE clip_text IN ('item-4', 'item-3')`); err != nil {
+				t.Fatalf("delete failed: %v", err)
+			}
+		}, []string{"item-2", "item-1", "item-0"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			repo := setupTestDB(t)
+			seedItems(t, repo, 5)
+
+			page1 := mustRead(t, repo, nil, 2)
+			tt.change(t, repo)
+			assertClipTexts(t, mustRead(t, repo, &page1[1], 10), tt.want)
+		})
+	}
+}
+
+func TestRead_AfterSameTimestamp(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	ts := time.Now()
+	for _, text := range []string{"a", "b", "c"} {
+		insertItem(t, repo, text, ts)
+	}
+
+	page1 := mustRead(t, repo, nil, 2)
+	assertClipTexts(t, page1, []string{"c", "b"}) // equal timestamps: higher id first
+	assertClipTexts(t, mustRead(t, repo, &page1[1], 2), []string{"a"})
 }
 
 func TestDeleteExcess(t *testing.T) {
@@ -371,7 +437,7 @@ func TestDeleteExcess(t *testing.T) {
 			}
 			assertCount(t, repo, tt.wantCount)
 			if tt.wantTexts != nil {
-				assertClipTexts(t, mustRead(t, repo, 0, 10), tt.wantTexts)
+				assertClipTexts(t, mustRead(t, repo, nil, 10), tt.wantTexts)
 			}
 		})
 	}
@@ -423,7 +489,7 @@ func TestReset(t *testing.T) {
 	if err := repo.Write([]byte("after-reset")); err != nil {
 		t.Fatalf("Write() after reset failed: %v", err)
 	}
-	assertClipTexts(t, mustRead(t, repo, 0, 10), []string{"after-reset"})
+	assertClipTexts(t, mustRead(t, repo, nil, 10), []string{"after-reset"})
 }
 
 func TestCleanOldHistory_TTL(t *testing.T) {
@@ -470,7 +536,7 @@ func TestCleanOldHistory_Threshold(t *testing.T) {
 			}
 			assertCount(t, repo, tt.wantCount)
 			if tt.wantTexts != nil {
-				assertClipTexts(t, mustRead(t, repo, 0, 10), tt.wantTexts)
+				assertClipTexts(t, mustRead(t, repo, nil, 10), tt.wantTexts)
 			}
 		})
 	}

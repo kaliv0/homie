@@ -108,17 +108,24 @@ func (r *Repository) SetDBFilesPermissions() error {
 	return nil
 }
 
-// Read returns clipboard items ordered by timestamp descending.
-func (r *Repository) Read(offset, limit int) ([]ClipboardItem, error) {
-	var items []ClipboardItem
-	err := r.db.Select(&items, `
+// Read returns the next limit items after the given one, or the newest when after is nil.
+func (r *Repository) Read(after *ClipboardItem, limit int) ([]ClipboardItem, error) {
+	var args []any
+	where := ""
+	if after != nil {
+		where = "WHERE (time_stamp, id) < (?, ?)"
+		args = append(args, after.TimeStamp, after.ID)
+	}
+	query := `
 		SELECT id, clip_text, text_hash, time_stamp
 		FROM clipboard_items
-		ORDER BY time_stamp DESC
-		LIMIT ? OFFSET ?
-	`, limit, offset)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read clipboard items (offset=%d, limit=%d): %w", offset, limit, err)
+		` + where + `
+		ORDER BY time_stamp DESC, id DESC
+		LIMIT ?
+	`
+	var items []ClipboardItem
+	if err := r.db.Select(&items, query, append(args, limit)...); err != nil {
+		return nil, fmt.Errorf("failed to read clipboard items (limit=%d): %w", limit, err)
 	}
 	return items, nil
 }

@@ -284,7 +284,10 @@ func TestPaths_dirNotCreatable(t *testing.T) {
 
 	resetPIDPath(t, "")
 	setRunDir(t, t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", file)
+	// clear TMPDIR so macOS skips it, and put HOME under the file so the cache dir is uncreatable everywhere
+	t.Setenv("TMPDIR", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", file)
 	if _, err := PIDPath(); err == nil {
 		t.Error("PIDPath: expected error when the runtime dir is under a file")
 	}

@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -20,15 +23,43 @@ const deadPID = 999999
 // TestMain pins XDG_RUNTIME_DIR to one temp dir before the first config.PIDPath() call.
 // PIDPath is resolved once per process (like DBPath), so all tests share this dir.
 func TestMain(m *testing.M) {
+	if os.Getenv(helperEnv) == "1" {
+		os.Exit(runHelperDaemon())
+	}
 	dir, err := os.MkdirTemp("", "homie-daemon-test-")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	_ = os.Setenv("XDG_RUNTIME_DIR", dir)
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+const helperEnv = "HOMIE_TEST_DAEMON"
+
+// runHelperDaemon stands in for "homie run" when the test binary is run via Start.
+func runHelperDaemon() int {
+	lock, err := Acquire()
+	if err != nil {
+		return 1
+	}
+	defer func() { _ = lock.Release() }()
+	sockPath, err := config.SocketPath()
+	if err != nil {
+		return 1
+	}
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		return 1
+	}
+	defer func() { _ = ln.Close() }()
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM)
+	<-sig
+	return 0
 }
 
 // setup returns the pidfile and socket paths and removes both after the test.
@@ -265,6 +296,80 @@ func TestRunEvery_Disabled(t *testing.T) {
 	}
 }
 
+func TestStartStop(t *testing.T) {
+	setup(t)
+	t.Setenv(helperEnv, "1")
+	logPath := filepath.Join(t.TempDir(), "homie.log")
+
+	if err := Start(logPath, os.Args[0], "homie", "run"); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+	running, pid, err := Status()
+	if err != nil || !running || pid == os.Getpid() {
+		t.Fatalf("Status() = running=%v pid=%d err=%v, want the helper daemon", running, pid, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	if err := Stop(); err != nil {
+		t.Fatalf("Stop() failed: %v", err)
+	}
+	if running, _, _ := Status(); running {
+		t.Fatal("expected not running after Stop")
+	}
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("expected Start to create the log file: %v", err)
+	}
+}
+
+func TestStart_errors(t *testing.T) {
+	setup(t)
+
+	if err := Start("", filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("missing binary: expected error, got nil")
+	}
+	if err := Start("", "true"); err == nil {
+		t.Error("binary that never becomes ready: expected timeout, got nil")
+	}
+}
+
+func TestStop_RefusesNonHomieProcess(t *testing.T) {
+	path, _ := setup(t)
+	t.Cleanup(holdLock(t, path))
+	if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getpid()), pidFilePerm); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Stop(); err == nil {
+		t.Fatal("expected Stop to refuse a pid that is not a homie daemon")
+	}
+}
+
+func TestAcquire_PidfileNotOpenable(t *testing.T) {
+	path, _ := setup(t)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(path) })
+
+	if _, err := Acquire(); err == nil {
+		t.Fatal("expected error when the pidfile path is a directory")
+	}
+}
+
+func TestStatus_PidfileNotReadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any file")
+	}
+	path, _ := setup(t)
+	if err := os.WriteFile(path, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := Status(); err == nil {
+		t.Fatal("expected error for an unreadable pidfile")
+	}
+}
+
 func TestStop_NoPidfile(t *testing.T) {
 	setup(t)
 
@@ -385,4 +490,17 @@ func TestEnsureHomieDaemon(t *testing.T) {
 			t.Fatal("expected error for dead pid")
 		}
 	})
+}
+
+func TestProcessArgs_EmptyCmdline(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux-only: kernel threads have an empty /proc/<pid>/cmdline")
+	}
+	if data, err := os.ReadFile("/proc/2/cmdline"); err != nil || len(data) != 0 {
+		t.Skip("pid 2 is not a kernel thread here")
+	}
+	args, err := processArgs(2)
+	if err != nil || args != nil {
+		t.Fatalf("processArgs(2) = %q, %v, want nil, nil", args, err)
+	}
 }

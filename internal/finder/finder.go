@@ -36,9 +36,17 @@ type session struct {
 // browseNearEnd is how close the cursor must be to the last matched row on overscroll to fetch another page.
 const browseNearEnd = 1
 
+// findFunc matches fzfx.FindMulti.
+type findFunc = func(slice any, itemFunc func(i int) string, opts ...fzfx.Option) ([]int, error)
+
 // ListHistory loads clipboard history and presents a fuzzy finder.
 // Caller owns db open/close. ListHistory stops pagination before return -> safe to Close after.
 func ListHistory(db HistoryReader, opts ListOptions) (string, error) {
+	return listHistory(db, opts, fzfx.FindMulti)
+}
+
+// listHistory is ListHistory with the finder UI passed in, so tests can run it without a terminal.
+func listHistory(db HistoryReader, opts ListOptions, find findFunc) (string, error) {
 	history, last, err := readPage(db, nil, opts.Limit)
 	if err != nil {
 		return "", err
@@ -63,7 +71,7 @@ func ListHistory(db HistoryReader, opts ListOptions) (string, error) {
 	}
 	defer stop()
 
-	idxs, err := findItemIdxs(s, loadMore, &done, opts)
+	idxs, err := findItemIdxs(s, loadMore, &done, opts, find)
 	if err != nil {
 		return "", err
 	}
@@ -123,40 +131,56 @@ func handleLoadChannel(s *session, db HistoryReader, limit int, wg *sync.WaitGro
 	return loadMore
 }
 
-func findItemIdxs(s *session, loadMore chan struct{}, done *atomic.Bool, opts ListOptions) ([]int, error) {
+func (s *session) item(i int) string {
+	return s.history[i].ClipText
+}
+
+// callbacks are the go-fzfx hooks for one session.
+type callbacks struct {
+	s          *session
+	loadMore   chan struct{}
+	done       *atomic.Bool
+	minMatches int
 	// hide preview while min_search_matches pagination is still fetching pages,
 	// weak first-page hits do not flash before the settled match set
-	var hidePreview atomic.Bool
+	hidePreview atomic.Bool
+}
 
+func (c *callbacks) preview(i, _, _ int) string {
+	if i == -1 || c.hidePreview.Load() {
+		return ""
+	}
+	// WithHotReloadLock covers itemFunc only -> preview must RLock itself
+	c.s.mu.RLock()
+	defer c.s.mu.RUnlock()
+	return c.s.history[i].ClipText
+}
+
+func (c *callbacks) onFilter(query string, matchCount int) {
+	more := shouldLoadMore(query, matchCount, c.minMatches, c.done.Load())
+	c.hidePreview.Store(more)
+	if more {
+		trySignalLoadMore(c.loadMore)
+	}
+}
+
+func (c *callbacks) onCursor(query string, cursorIndex, matchCount int, moved bool) {
+	if shouldLoadMoreBrowse(query, cursorIndex, matchCount, browseNearEnd, c.done.Load(), moved) {
+		trySignalLoadMore(c.loadMore)
+	}
+}
+
+func findItemIdxs(s *session, loadMore chan struct{}, done *atomic.Bool, opts ListOptions, find findFunc) ([]int, error) {
+	cb := &callbacks{s: s, loadMore: loadMore, done: done, minMatches: opts.MinSearchMatches}
 	findOpts := []fzfx.Option{
-		fzfx.WithPreviewWindow(func(i, _, _ int) string {
-			if i == -1 || hidePreview.Load() {
-				return ""
-			}
-			// WithHotReloadLock covers itemFunc only -> preview must RLock itself
-			s.mu.RLock()
-			defer s.mu.RUnlock()
-			return s.history[i].ClipText
-		}),
-
+		fzfx.WithPreviewWindow(cb.preview),
 		// reloads passed history slice automatically when items appended
 		fzfx.WithHotReloadLock(s.mu.RLocker()),
 		// configure UX
 		fzfx.WithBorderedLayout(),
 		fzfx.WithPreviewWidthPercent(opts.PreviewWidthPercent),
-
-		fzfx.WithOnFilter(func(query string, matchCount int) {
-			more := shouldLoadMore(query, matchCount, opts.MinSearchMatches, done.Load())
-			hidePreview.Store(more)
-			if more {
-				trySignalLoadMore(loadMore)
-			}
-		}),
-		fzfx.WithOnCursor(func(query string, cursorIndex, matchCount int, moved bool) {
-			if shouldLoadMoreBrowse(query, cursorIndex, matchCount, browseNearEnd, done.Load(), moved) {
-				trySignalLoadMore(loadMore)
-			}
-		}),
+		fzfx.WithOnFilter(cb.onFilter),
+		fzfx.WithOnCursor(cb.onCursor),
 	}
 
 	if opts.PromptPosition == config.PromptTop {
@@ -172,14 +196,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, done *atomic.Bool, opts Li
 		findOpts = append(findOpts, fzfx.WithPreviewLineWrap())
 	}
 
-	idxs, err := fzfx.FindMulti(
-		&s.history,
-		// itemFunc -> returns items in main history list
-		func(i int) string {
-			return s.history[i].ClipText
-		},
-		findOpts...,
-	)
+	idxs, err := find(&s.history, s.item, findOpts...)
 	if err != nil && !errors.Is(err, fzfx.ErrAbort) {
 		return nil, err
 	}

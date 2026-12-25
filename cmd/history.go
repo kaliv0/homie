@@ -69,7 +69,7 @@ var (
 		Short:                 "Clear clipboard history",
 		DisableFlagsInUseLine: true,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			db, err := openDB()
+			db, err := openDB(true)
 			if err != nil {
 				return err
 			}
@@ -81,7 +81,7 @@ var (
 )
 
 func fetchDisplayHistory(cfg *config.Config) (string, error) {
-	db, err := openDB()
+	db, err := openDB(false)
 	if err != nil {
 		return "", err
 	}

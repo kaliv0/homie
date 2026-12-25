@@ -168,6 +168,17 @@ func TestClose_ReleasesFile(t *testing.T) {
 	}
 }
 
+func TestConfigure_ReportsCloseFailure(t *testing.T) {
+	l := New(filepath.Join(t.TempDir(), "homie.log"))
+	_ = l.output().Output(1, "open")
+	_ = l.logFile.Close()
+
+	stderr := captureStderr(t, func() { l.Configure("") })
+	if !strings.Contains(stderr, "close log file") {
+		t.Fatalf("stderr = %q, want close failure", stderr)
+	}
+}
+
 func TestClose_NoFile(t *testing.T) {
 	if err := New("").Close(); err != nil {
 		t.Fatal(err)
@@ -211,6 +222,26 @@ func TestTrim(t *testing.T) {
 		Configure(filepath.Join(t.TempDir(), "homie.log"))
 		if err := Trim(0); err != nil {
 			t.Fatal(err)
+		}
+	})
+
+	t.Run("no log path", func(t *testing.T) {
+		resetLog(t)
+		Configure("")
+		if err := Trim(0); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("stat error", func(t *testing.T) {
+		resetLog(t)
+		blocker := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(blocker, nil, logFilePerm); err != nil {
+			t.Fatal(err)
+		}
+		Configure(filepath.Join(blocker, "homie.log"))
+		if err := Trim(0); err == nil {
+			t.Fatal("expected stat error when the parent is a file")
 		}
 	})
 

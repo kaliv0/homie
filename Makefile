@@ -9,8 +9,8 @@ help:
 	@echo "  lint         golangci-lint via go run ($(GOLANGCI_VERSION))"
 	@echo "  staticcheck  staticcheck ./..."
 	@echo "  build        go build -v ./..."
-	@echo "  test         go test ./..."
-	@echo "  test-race    go test -race ./..."
+	@echo "  test         go test -cover ./... (coverage per package)"
+	@echo "  test-race    go test -race -cover ./... (race detector + coverage)"
 	@echo "  all          mod-verify, lint, build, test-race"
 
 tidy:
@@ -29,9 +29,9 @@ build:
 	go build -v ./...
 
 test:
-	go test ./...
+	go test -cover ./...
 
 test-race:
-	go test -race ./...
+	go test -race -cover ./...
 
 all: tidy lint build test-race

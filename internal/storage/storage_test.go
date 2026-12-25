@@ -225,6 +225,48 @@ func TestSetDBFilesPermissions(t *testing.T) {
 	}
 }
 
+func TestAutoMigrate_IndexNameTaken(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	if _, err := repo.db.Exec(`DROP INDEX idx_time_stamp; CREATE TABLE idx_time_stamp (x)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.AutoMigrate(); err == nil {
+		t.Fatal("expected error when idx_time_stamp is taken by a table")
+	}
+}
+
+func TestSetDBFilesPermissions_Errors(t *testing.T) {
+	t.Parallel()
+	if err := (&Repository{}).SetDBFilesPermissions(); err != nil {
+		t.Errorf("empty path: expected nil, got %v", err)
+	}
+	missing := &Repository{dbPath: filepath.Join(t.TempDir(), "missing.db")}
+	if err := missing.SetDBFilesPermissions(); err == nil {
+		t.Error("missing db file: expected error, got nil")
+	}
+}
+
+func TestRepository_ClosedDB(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	_ = repo.Close()
+
+	for name, call := range map[string]func() error{
+		"AutoMigrate":     repo.AutoMigrate,
+		"Read":            func() error { _, err := repo.Read(nil, 1); return err },
+		"DeleteExcess":    func() error { return repo.DeleteExcess(1) },
+		"DeleteOldest":    func() error { return repo.DeleteOldest(1) },
+		"Count":           func() error { _, err := repo.Count(); return err },
+		"Reset":           repo.Reset,
+		"CleanOldHistory": func() error { return CleanOldHistory(repo, CleanupConfig{Threshold: 1}) },
+	} {
+		if err := call(); err == nil {
+			t.Errorf("%s on closed db: expected error, got nil", name)
+		}
+	}
+}
+
 func TestWrite(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -570,8 +612,7 @@ func TestCleanOldHistory_Threshold(t *testing.T) {
 // TestWrite_ErrorsHideContent checks storage errors never carry clipboard text or its hash -> they end up in the log.
 func TestWrite_ErrorsHideContent(t *testing.T) {
 	const secret = "hunter2-secret"
-	sum := sha256.Sum256([]byte(secret))
-	hash := hex.EncodeToString(sum[:])
+	hash := hashOf(secret)
 
 	block := func(t *testing.T, repo *Repository, op string) {
 		t.Helper()
@@ -593,7 +634,7 @@ func TestWrite_ErrorsHideContent(t *testing.T) {
 			}
 			block(t, repo, "UPDATE")
 		}},
-		{"lookup", func(t *testing.T, repo *Repository) { _ = repo.Close() }},
+		{"closed db", func(t *testing.T, repo *Repository) { _ = repo.Close() }},
 	}
 
 	for _, tt := range tests {

@@ -113,7 +113,7 @@ func runProcess(cfg *config.Config) error {
 	log.Printf("daemon started (pid %d)\n", os.Getpid())
 	defer log.Println("daemon stopped")
 
-	db, err := openDaemonDB()
+	db, err := openDB(true)
 	if err != nil {
 		return err
 	}

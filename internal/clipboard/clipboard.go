@@ -21,13 +21,13 @@ const watchPoll = 250 * time.Millisecond
 // Native Wayland: no timeout.
 const readTimeout = time.Second
 
+// maxSaveFailures is how many saves in a row may fail before HistoryWriter gives up.
+const maxSaveFailures = 5
+
 // Writer persists clipboard content.
 type Writer interface {
 	Write(item []byte) error
 }
-
-// maxSaveFailures is how many saves in a row may fail before HistoryWriter gives up.
-const maxSaveFailures = 5
 
 // HistoryWriter persists history best-effort: failures are logged, not returned.
 // After maxSaveFailures in a row it calls giveUp.
@@ -70,11 +70,41 @@ func (h *HistoryWriter) Err() error {
 	return h.err
 }
 
+// sysClipboard is the clipboard a Watcher reads and writes.
+type sysClipboard interface {
+	Read(ctx context.Context, f gclip.Format) ([]byte, error)
+	Write(ctx context.Context, f gclip.Format, b []byte) (<-chan struct{}, error)
+	Sensitive(ctx context.Context) (bool, error)
+}
+
+// osClipboard is the real system clipboard.
+type osClipboard struct{}
+
+func (osClipboard) Read(ctx context.Context, f gclip.Format) ([]byte, error) {
+	return gclip.Read(ctx, f)
+}
+
+func (osClipboard) Write(ctx context.Context, f gclip.Format, b []byte) (<-chan struct{}, error) {
+	return gclip.Write(ctx, f, b)
+}
+
+func (osClipboard) Sensitive(ctx context.Context) (bool, error) {
+	return gclip.Sensitive(ctx)
+}
+
 // Watcher polls the clipboard for text changes.
 // Text set via Publish is not reported as a change.
 type Watcher struct {
-	mu   sync.Mutex
-	last []byte
+	mu      sync.Mutex
+	last    []byte
+	sysClip sysClipboard // nil means the system clipboard
+}
+
+func (w *Watcher) clip() sysClipboard {
+	if w.sysClip == nil {
+		return osClipboard{}
+	}
+	return w.sysClip
 }
 
 // Watch polls the clipboard until ctx is done.
@@ -95,7 +125,7 @@ func (w *Watcher) Watch(ctx context.Context) <-chan gclip.Data {
 				}
 
 				sctx, cancel := context.WithTimeout(ctx, readTimeout)
-				secret, err := gclip.Sensitive(sctx)
+				secret, err := w.clip().Sensitive(sctx)
 				cancel()
 				if err != nil {
 					continue // unknown -> treat as sensitive
@@ -119,7 +149,7 @@ func (w *Watcher) poll(ctx context.Context) ([]byte, bool) {
 	defer cancel()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	b, err := gclip.Read(ctx, gclip.FmtText)
+	b, err := w.clip().Read(ctx, gclip.FmtText)
 	if err != nil || len(bytes.TrimSpace(b)) == 0 || bytes.Equal(b, w.last) {
 		return nil, false
 	}
@@ -131,7 +161,7 @@ func (w *Watcher) poll(ctx context.Context) ([]byte, bool) {
 func (w *Watcher) Publish(text []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, err := gclip.Write(context.Background(), gclip.FmtText, text); err != nil {
+	if _, err := w.clip().Write(context.Background(), gclip.FmtText, text); err != nil {
 		return fmt.Errorf("failed to write to clipboard: %w", err)
 	}
 	w.last = text

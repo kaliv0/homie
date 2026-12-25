@@ -51,7 +51,7 @@ var rootCmd = &cobra.Command{
 		log.Configure(cfg.LogFile)
 		terminal, logged := config.Route(warnings, cmd == runCmd)
 		for _, w := range terminal {
-			_, _ = fmt.Fprintln(os.Stderr, "homie: "+w.Msg)
+			_, _ = fmt.Fprintln(os.Stderr, log.ErrPrefix+w.Msg)
 		}
 		for _, w := range logged {
 			log.Println(w.Msg)

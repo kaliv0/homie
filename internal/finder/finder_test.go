@@ -8,6 +8,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/kaliv0/go-fzfx"
+
+	"github.com/kaliv0/homie/internal/config"
 	"github.com/kaliv0/homie/internal/storage"
 )
 
@@ -255,4 +258,142 @@ func TestLoadMoreSignalCoalesce(t *testing.T) {
 		t.Fatal("expected coalesced single signal")
 	default:
 	}
+}
+
+func pick(idxs []int, err error) findFunc {
+	return func(_ any, itemFunc func(int) string, _ ...fzfx.Option) ([]int, error) {
+		for _, i := range idxs {
+			_ = itemFunc(i)
+		}
+		return idxs, err
+	}
+}
+
+func TestListHistory(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		find    findFunc
+		readErr error
+		want    string
+		wantErr bool
+	}{
+		{name: "single selection", find: pick([]int{1}, nil), want: "item-2"},
+		{name: "multi selection joined", find: pick([]int{0, 2}, nil), want: "item-1 item-3"},
+		{name: "nothing selected", find: pick(nil, nil)},
+		{name: "aborted", find: pick(nil, fzfx.ErrAbort)},
+		{name: "finder error", find: pick(nil, errors.New("no tty")), wantErr: true},
+		{name: "read error", find: pick(nil, nil), readErr: errors.New("db closed"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			reader := &mockReader{pages: map[int][]storage.ClipboardItem{0: items(1, 2, 3)}, err: tt.readErr}
+
+			got, err := listHistory(reader, ListOptions{Limit: 5, MinSearchMatches: 1}, tt.find)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("listHistory() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Fatalf("listHistory() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestFindItemIdxs_options(t *testing.T) {
+	t.Parallel()
+
+	var gotOpts int
+	countOpts := func(_ any, _ func(int) string, opts ...fzfx.Option) ([]int, error) {
+		gotOpts = len(opts)
+		return nil, nil
+	}
+	s := &session{history: items(1)}
+
+	for _, tt := range []struct {
+		name string
+		opts ListOptions
+		want int
+	}{
+		{"defaults", ListOptions{PromptPosition: config.PromptBottom}, 7},
+		{"top, exact, wrap", ListOptions{PromptPosition: config.PromptTop, ExactMatchOnly: true, PreviewLineWrap: true}, 9},
+	} {
+		var done atomic.Bool
+		if _, err := findItemIdxs(s, make(chan struct{}, 1), &done, tt.opts, countOpts); err != nil {
+			t.Fatalf("%s: findItemIdxs() failed: %v", tt.name, err)
+		}
+		if gotOpts != tt.want {
+			t.Errorf("%s: %d options, want %d", tt.name, gotOpts, tt.want)
+		}
+	}
+}
+
+func TestCallbacks(t *testing.T) {
+	t.Parallel()
+
+	newCallbacks := func() *callbacks {
+		return &callbacks{
+			s:          &session{history: items(1, 2)},
+			loadMore:   make(chan struct{}, 1),
+			done:       &atomic.Bool{},
+			minMatches: 3,
+		}
+	}
+	signalled := func(c *callbacks) bool {
+		select {
+		case <-c.loadMore:
+			return true
+		default:
+			return false
+		}
+	}
+
+	t.Run("preview", func(t *testing.T) {
+		t.Parallel()
+		c := newCallbacks()
+		if got := c.preview(1, 0, 0); got != "item-2" {
+			t.Errorf("preview(1) = %q, want %q", got, "item-2")
+		}
+		if got := c.preview(-1, 0, 0); got != "" {
+			t.Errorf("preview(-1) = %q, want empty", got)
+		}
+		c.hidePreview.Store(true)
+		if got := c.preview(1, 0, 0); got != "" {
+			t.Errorf("hidden preview = %q, want empty", got)
+		}
+	})
+
+	t.Run("onFilter needs more", func(t *testing.T) {
+		t.Parallel()
+		c := newCallbacks()
+		c.onFilter("foo", 1)
+		if !c.hidePreview.Load() || !signalled(c) {
+			t.Fatal("expected hidden preview and a load signal")
+		}
+	})
+
+	t.Run("onFilter has enough", func(t *testing.T) {
+		t.Parallel()
+		c := newCallbacks()
+		c.hidePreview.Store(true)
+		c.onFilter("foo", 3)
+		if c.hidePreview.Load() || signalled(c) {
+			t.Fatal("expected visible preview and no load signal")
+		}
+	})
+
+	t.Run("onCursor at end", func(t *testing.T) {
+		t.Parallel()
+		c := newCallbacks()
+		c.onCursor("", 1, 2, false)
+		if !signalled(c) {
+			t.Fatal("expected a load signal on overscroll")
+		}
+		c.onCursor("", 0, 2, false)
+		if signalled(c) {
+			t.Fatal("expected no load signal away from the end")
+		}
+	})
 }

@@ -3,11 +3,15 @@ package clipboard
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	gclip "golang.design/x/clipboard"
+
+	"github.com/kaliv0/homie/internal/ipc"
 )
 
 var errWrite = errors.New("write failed")
@@ -193,17 +197,192 @@ func TestHistoryWriter(t *testing.T) {
 	}
 }
 
-func TestHandleSelection_skipsBlank(t *testing.T) {
+type fakeClipboard struct {
+	mu           sync.Mutex
+	text         []byte
+	readErr      error
+	writeErr     error
+	sensitive    bool
+	sensitiveErr error
+	reads        int
+}
+
+func (f *fakeClipboard) Read(context.Context, gclip.Format) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	return slices.Clone(f.text), f.readErr
+}
+
+func (f *fakeClipboard) Write(_ context.Context, _ gclip.Format, b []byte) (<-chan struct{}, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.writeErr != nil {
+		return nil, f.writeErr
+	}
+	f.text = slices.Clone(b)
+	return nil, nil
+}
+
+func (f *fakeClipboard) Sensitive(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sensitive, f.sensitiveErr
+}
+
+func (f *fakeClipboard) set(update func(f *fakeClipboard)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	update(f)
+}
+
+func (f *fakeClipboard) readCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads
+}
+
+func TestWatcher_poll(t *testing.T) {
 	t.Parallel()
 
-	history := &mockWriter{}
-	handle := HandleSelection(&Watcher{}, history)
-	for _, p := range []string{"", "  ", "\t\n"} {
-		if err := handle([]byte(p)); err != nil {
-			t.Fatalf("handle(%q) = %v, want nil", p, err)
-		}
+	tests := []struct {
+		name    string
+		last    string
+		text    string
+		readErr error
+		wantOK  bool
+	}{
+		{name: "new text", last: "old", text: "new", wantOK: true},
+		{name: "unchanged", last: "same", text: "same"},
+		{name: "blank", text: " \t\n"},
+		{name: "read error", text: "new", readErr: errors.New("no display")},
 	}
-	if history.calls != 0 {
-		t.Fatalf("blank payloads saved, calls=%d", history.calls)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			w := &Watcher{
+				last:    []byte(tt.last),
+				sysClip: &fakeClipboard{text: []byte(tt.text), readErr: tt.readErr},
+			}
+			got, ok := w.poll(context.Background())
+			if ok != tt.wantOK {
+				t.Fatalf("poll() ok = %v, want %v", ok, tt.wantOK)
+			}
+			if ok && (string(got) != tt.text || string(w.last) != tt.text) {
+				t.Fatalf("poll() = %q, last = %q, want both %q", got, w.last, tt.text)
+			}
+		})
+	}
+}
+
+func TestWatcher_Watch(t *testing.T) {
+	t.Parallel()
+
+	fc := &fakeClipboard{text: []byte("unknown"), sensitiveErr: errors.New("timeout")}
+	w := &Watcher{sysClip: fc}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	changes := w.Watch(ctx)
+
+	deadline := time.Now().Add(2 * time.Second)
+	// the second read means the first round, including its failed Sensitive check, is done
+	for fc.readCount() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	fc.set(func(f *fakeClipboard) { f.text, f.sensitiveErr, f.sensitive = []byte("secret"), nil, true })
+
+	select {
+	case got := <-changes:
+		if string(got.Bytes) != "secret" || !got.Sensitive {
+			t.Fatalf("got %q sensitive=%v, want %q sensitive=true", got.Bytes, got.Sensitive, "secret")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no change reported")
+	}
+
+	cancel()
+	for range changes {
+	}
+}
+
+func TestWatcher_Publish(t *testing.T) {
+	t.Parallel()
+
+	fc := &fakeClipboard{}
+	w := &Watcher{sysClip: fc}
+	if err := w.Publish([]byte("mine")); err != nil {
+		t.Fatalf("Publish() failed: %v", err)
+	}
+	if _, ok := w.poll(context.Background()); ok {
+		t.Fatal("published text reported as a change")
+	}
+
+	fc.set(func(f *fakeClipboard) { f.writeErr = errors.New("denied") })
+	if err := w.Publish([]byte("other")); err == nil {
+		t.Fatal("expected Publish error")
+	}
+}
+
+func TestHandleSelection(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		payload   string
+		writeErr  error
+		wantErr   bool
+		wantSaved []string
+	}{
+		{name: "empty", payload: ""},
+		{name: "spaces", payload: "  "},
+		{name: "whitespace", payload: "\t\n"},
+		{name: "text", payload: "hello", wantSaved: []string{"hello"}},
+		{name: "publish fails", payload: "hello", writeErr: errors.New("denied"), wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fc := &fakeClipboard{writeErr: tt.writeErr}
+			history := &mockWriter{}
+			err := HandleSelection(&Watcher{sysClip: fc}, history)([]byte(tt.payload))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("handle(%q) error = %v, wantErr %v", tt.payload, err, tt.wantErr)
+			}
+			if !slices.Equal(history.items, tt.wantSaved) {
+				t.Fatalf("saved %q, want %q", history.items, tt.wantSaved)
+			}
+			if tt.wantSaved != nil && string(fc.text) != tt.payload {
+				t.Fatalf("clipboard = %q, want %q", fc.text, tt.payload)
+			}
+		})
+	}
+}
+
+func TestWriteSelection(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "homie.sock")
+	if err := WriteSelection(path, "x"); !errors.Is(err, ipc.ErrDaemonUnavailable) {
+		t.Fatalf("no daemon: error = %v, want %v", err, ipc.ErrDaemonUnavailable)
+	}
+
+	ln, err := ipc.Listen(path)
+	if err != nil {
+		t.Fatalf("Listen() failed: %v", err)
+	}
+	ctx := t.Context()
+	got := make(chan string, 1)
+	go func() {
+		_ = ipc.Serve(ctx, ln, path, func(payload []byte) error {
+			got <- string(payload)
+			return nil
+		})
+	}()
+
+	if err := WriteSelection(path, "hello"); err != nil {
+		t.Fatalf("WriteSelection() failed: %v", err)
+	}
+	if text := <-got; text != "hello" {
+		t.Fatalf("daemon got %q, want %q", text, "hello")
 	}
 }

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/spf13/viper"
 )
 
 // resetDBPath resets the sync.Once state and sets the XDG env var for DBPath tests.
@@ -226,6 +228,18 @@ func TestRuntimeDir_fallbacks(t *testing.T) {
 		}
 	})
 
+	t.Run("no cache dir uses temp dir", func(t *testing.T) {
+		isolate(t)
+		t.Setenv("HOME", "")
+		t.Setenv("XDG_CACHE_HOME", "")
+		if runtime.GOOS == "darwin" {
+			t.Setenv("TMPDIR", "")
+		}
+		if got, want := runtimeDir(), filepath.Join(os.TempDir(), dbSubdirName+"-"+uid); got != want {
+			t.Fatalf("runtimeDir() = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("darwin uses TMPDIR", func(t *testing.T) {
 		if runtime.GOOS != "darwin" {
 			t.Skip("darwin-only fallback")
@@ -237,4 +251,81 @@ func TestRuntimeDir_fallbacks(t *testing.T) {
 			t.Fatalf("runtimeDir() = %q, want %q", got, tmp)
 		}
 	})
+}
+
+func TestPaths_homeUnset(t *testing.T) {
+	t.Setenv("HOME", "")
+
+	resetDBPath(t, "")
+	if _, err := DBPath(); err == nil {
+		t.Error("DBPath: expected error without HOME and XDG_CONFIG_HOME")
+	}
+
+	t.Setenv(xdgState, "")
+	c := Config{}
+	if err := c.resolvePaths(); err == nil {
+		t.Error("resolvePaths: expected error without HOME and XDG_STATE_HOME")
+	}
+
+	if got := expandHomePath("~/homie.log"); got != "~/homie.log" {
+		t.Errorf("expandHomePath = %q, want the path unchanged", got)
+	}
+}
+
+func TestPaths_dirNotCreatable(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	resetDBPath(t, file)
+	if _, err := DBPath(); err == nil {
+		t.Error("DBPath: expected error when the config dir is under a file")
+	}
+
+	resetPIDPath(t, "")
+	orig := runDir
+	runDir = t.TempDir()
+	t.Cleanup(func() { runDir = orig })
+	t.Setenv("XDG_CACHE_HOME", file)
+	if _, err := PIDPath(); err == nil {
+		t.Error("PIDPath: expected error when the runtime dir is under a file")
+	}
+	if _, err := SocketPath(); err == nil {
+		t.Error("SocketPath: expected the PIDPath error")
+	}
+}
+
+func TestReadConfig(t *testing.T) {
+	tests := []struct {
+		name      string
+		rc        string
+		wantErr   bool
+		wantLimit int
+	}{
+		{"missing file", "", false, DefaultLimit},
+		{"valid file", "limit: 5\n", false, 5},
+		{"invalid yaml", "limit: [\n", true, DefaultLimit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if tt.rc != "" {
+				if err := os.WriteFile(filepath.Join(home, confFileName), []byte(tt.rc), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := readConfig()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("readConfig() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got := viper.GetInt(Limit); got != tt.wantLimit {
+				t.Errorf("limit = %d, want %d", got, tt.wantLimit)
+			}
+		})
+	}
 }

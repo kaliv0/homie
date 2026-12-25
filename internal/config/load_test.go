@@ -107,6 +107,51 @@ func TestConfig_normalize(t *testing.T) {
 	}
 }
 
+func TestConfig_normalize_cleanupInterval(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		before int
+		want   int
+		warns  bool
+	}{
+		{"negative uses default", -3, DefaultCleanupInterval, true},
+		{"zero disables", 0, 0, false},
+		{"valid kept", 24, 24, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Config{CleanupInterval: tt.before, MinSearchMatches: 1, PreviewWidthPercent: 50}
+			warnings := c.normalize()
+			if c.CleanupInterval != tt.want {
+				t.Errorf("CleanupInterval = %d, want %d", c.CleanupInterval, tt.want)
+			}
+			warned := slices.ContainsFunc(warnings, func(w Warning) bool { return w.Key == CleanupInterval })
+			if warned != tt.warns {
+				t.Errorf("warned = %v, want %v", warned, tt.warns)
+			}
+		})
+	}
+}
+
+func TestParse_cleanupInterval(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tt := range []struct {
+		name string
+		yaml string
+		want int
+	}{
+		{"default", "", DefaultCleanupInterval},
+		{"explicit", "cleanup_interval: 6\n", 6},
+		{"zero", "cleanup_interval: 0\n", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := Parse(viperFromYAML(t, tt.yaml))
+			if c.CleanupInterval != tt.want {
+				t.Errorf("CleanupInterval = %d, want %d", c.CleanupInterval, tt.want)
+			}
+		})
+	}
+}
+
 func TestConfig_normalize_finder(t *testing.T) {
 	tests := []struct {
 		name   string

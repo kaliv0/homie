@@ -72,10 +72,11 @@ Multi-select in the history UI: Tab pins items; confirmed selection is joined wi
 | `preview_width_percent` | Preview pane width 1–99 |
 | `preview_line_wrap` | Soft-wrap preview lines |
 | `log_file` | Log path (default under XDG state dir); `/dev/null` disables |
+| `cleanup_interval` | Hours between daemon housekeeping runs (default 12); `0` runs it only at start |
 
 CLI overrides: `history --limit`, `--matches`, `--wrap` override config for that run. `--paste` is CLI-only.
 
-Cleanup on daemon start: if `ttl > 0`, drop rows older than `ttl` days; else when count exceeds `threshold`, keep at most `keep` newest rows.
+Cleanup on daemon start and every `cleanup_interval` hours: if `ttl > 0`, drop rows older than `ttl` days; else when count exceeds `threshold`, keep at most `keep` newest rows. The same periodic run also empties the log file when it exceeds 1 MiB.
 
 ## Package map
 

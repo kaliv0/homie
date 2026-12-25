@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -231,6 +232,23 @@ func poll(budget, interval time.Duration, fn func() (bool, error)) (bool, error)
 			return done, err
 		}
 		time.Sleep(interval)
+	}
+}
+
+// RunEvery calls fn every interval until ctx is done; interval <= 0 returns at once.
+func RunEvery(ctx context.Context, interval time.Duration, fn func()) {
+	if interval <= 0 {
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			fn()
+		}
 	}
 }
 

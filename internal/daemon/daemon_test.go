@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -229,6 +231,37 @@ func TestStatus_ConcurrentProbe(t *testing.T) {
 	}
 	if running {
 		t.Fatal("expected not running: a concurrent probe is not a daemon")
+	}
+}
+
+func TestRunEvery(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls atomic.Int32
+	finished := make(chan struct{})
+	go func() {
+		RunEvery(ctx, 5*time.Millisecond, func() { calls.Add(1) })
+		close(finished)
+	}()
+
+	time.Sleep(30 * time.Millisecond)
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("RunEvery did not return after cancel")
+	}
+	if calls.Load() < 2 {
+		t.Fatalf("expected at least 2 calls, got %d", calls.Load())
+	}
+}
+
+func TestRunEvery_Disabled(t *testing.T) {
+	t.Parallel()
+	called := false
+	RunEvery(context.Background(), 0, func() { called = true }) // returns at once
+	if called {
+		t.Fatal("expected no call when interval is 0")
 	}
 }
 

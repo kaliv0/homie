@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	gclip "golang.design/x/clipboard"
@@ -146,20 +147,33 @@ func runProcess(cfg *config.Config) error {
 		}
 	})
 
-	if err := storage.CleanOldHistory(db, storage.CleanupConfig{
-		TTL: cfg.TTL, Keep: cfg.Keep, Threshold: cfg.Threshold,
-	}); err != nil {
-		log.Println(err)
-	}
+	cleanHistory(db, cfg)
+	wg.Go(func() {
+		daemon.RunEvery(ctx, time.Duration(cfg.CleanupInterval)*time.Hour, func() {
+			if err := log.Trim(maxLogBytes); err != nil {
+				log.Println(err)
+			}
+			cleanHistory(db, cfg)
+		})
+	})
 
 	err = clipboard.TrackClipboard(ctx, writer, watcher.Watch(ctx))
-	// cancel ctx so ipc.Serve exits even when TrackClipboard returned on its own
+	// cancel ctx so ipc.Serve and housekeeping exit even when TrackClipboard returned on its own
 	stop()
 	wg.Wait()
 	if err == nil {
 		err = writer.Err() // non-zero exit when saves kept failing
 	}
 	return err
+}
+
+// cleanHistory trims history per the ttl or size settings and logs failures.
+func cleanHistory(db *storage.Repository, cfg *config.Config) {
+	if err := storage.CleanOldHistory(db, storage.CleanupConfig{
+		TTL: cfg.TTL, Keep: cfg.Keep, Threshold: cfg.Threshold,
+	}); err != nil {
+		log.Println(err)
+	}
 }
 
 func init() {

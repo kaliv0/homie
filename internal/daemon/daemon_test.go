@@ -87,6 +87,18 @@ func writePIDFile(t *testing.T, path string, pid int) {
 	}
 }
 
+// assertRunning checks Status reports a daemon running with pid want.
+func assertRunning(t *testing.T, want int) {
+	t.Helper()
+	running, pid, err := Status()
+	if err != nil {
+		t.Fatalf("Status() failed: %v", err)
+	}
+	if !running || pid != want {
+		t.Fatalf("expected running with pid %d, got running=%v pid=%d", want, running, pid)
+	}
+}
+
 func TestAcquire_Release(t *testing.T) {
 	setup(t)
 
@@ -94,20 +106,13 @@ func TestAcquire_Release(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Acquire() failed: %v", err)
 	}
-
-	running, pid, err := Status()
-	if err != nil {
-		t.Fatalf("Status() failed: %v", err)
-	}
-	if !running || pid != os.Getpid() {
-		t.Fatalf("expected running with pid %d, got running=%v pid=%d", os.Getpid(), running, pid)
-	}
+	assertRunning(t, os.Getpid())
 
 	if err := lock.Release(); err != nil {
 		t.Fatalf("Release() failed: %v", err)
 	}
 
-	running, _, err = Status()
+	running, _, err := Status()
 	if err != nil {
 		t.Fatalf("Status() after release failed: %v", err)
 	}
@@ -159,14 +164,7 @@ func TestRelease_RestartRace(t *testing.T) {
 	if _, err := fmt.Fprintf(next, "%d\n", os.Getpid()); err != nil {
 		t.Fatalf("write pid: %v", err)
 	}
-
-	running, pid, err := Status()
-	if err != nil {
-		t.Fatalf("Status() failed: %v", err)
-	}
-	if !running || pid != os.Getpid() {
-		t.Fatalf("expected new daemon running with pid %d, got running=%v pid=%d", os.Getpid(), running, pid)
-	}
+	assertRunning(t, os.Getpid())
 }
 
 func TestAcquire_AlreadyRunning(t *testing.T) {
@@ -224,13 +222,7 @@ func TestStatus_WaitsForPid(t *testing.T) {
 		_ = os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getpid()), pidFilePerm)
 	})
 
-	running, pid, err := Status()
-	if err != nil {
-		t.Fatalf("Status() on a pidfile filled late failed: %v", err)
-	}
-	if !running || pid != os.Getpid() {
-		t.Fatalf("expected running with pid %d, got running=%v pid=%d", os.Getpid(), running, pid)
-	}
+	assertRunning(t, os.Getpid())
 }
 
 func TestStatus_LockedEmptyPidfile(t *testing.T) {
@@ -335,9 +327,7 @@ func TestStart_errors(t *testing.T) {
 func TestStop_RefusesNonHomieProcess(t *testing.T) {
 	path, _ := setup(t)
 	t.Cleanup(holdLock(t, path))
-	if err := os.WriteFile(path, fmt.Appendf(nil, "%d\n", os.Getpid()), pidFilePerm); err != nil {
-		t.Fatal(err)
-	}
+	writePIDFile(t, path, os.Getpid())
 
 	if err := Stop(); err == nil {
 		t.Fatal("expected Stop to refuse a pid that is not a homie daemon")
@@ -356,34 +346,50 @@ func TestAcquire_PidfileNotOpenable(t *testing.T) {
 	}
 }
 
-func TestStatus_PidfileNotReadable(t *testing.T) {
+func TestStatusStop_PidfileNotReadable(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read any file")
 	}
-	path, _ := setup(t)
-	if err := os.WriteFile(path, nil, 0); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name string
+		call func() error
+	}{
+		{"Status", func() error { _, _, err := Status(); return err }},
+		{"Stop reports the Status error", Stop},
 	}
 
-	if _, _, err := Status(); err == nil {
-		t.Fatal("expected error for an unreadable pidfile")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, _ := setup(t)
+			if err := os.WriteFile(path, nil, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.call(); err == nil {
+				t.Fatal("expected error for an unreadable pidfile")
+			}
+		})
 	}
 }
 
-func TestStop_NoPidfile(t *testing.T) {
-	setup(t)
-
-	if err := Stop(); err != nil {
-		t.Fatalf("Stop() with no pidfile failed: %v", err)
+func TestStop_NotRunning(t *testing.T) {
+	tests := []struct {
+		name    string
+		pidfile bool
+	}{
+		{"no pidfile", false},
+		{"stale pidfile", true},
 	}
-}
 
-func TestStop_StalePidfile(t *testing.T) {
-	path, _ := setup(t)
-	writePIDFile(t, path, deadPID)
-
-	if err := Stop(); err != nil {
-		t.Fatalf("Stop() with stale pid failed: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path, _ := setup(t)
+			if tt.pidfile {
+				writePIDFile(t, path, deadPID)
+			}
+			if err := Stop(); err != nil {
+				t.Fatalf("Stop() failed: %v", err)
+			}
+		})
 	}
 }
 
@@ -524,20 +530,6 @@ func TestAcquire_PidfileNotTruncatable(t *testing.T) {
 		if errors.Is(err, ErrAlreadyRunning) {
 			t.Fatalf("Acquire() = %v, want the truncate error", err)
 		}
-	}
-}
-
-func TestStop_PidfileNotReadable(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read any file")
-	}
-	path, _ := setup(t)
-	if err := os.WriteFile(path, nil, 0); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := Stop(); err == nil {
-		t.Fatal("expected Stop to report the Status error")
 	}
 }
 

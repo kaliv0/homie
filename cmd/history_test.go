@@ -16,16 +16,22 @@ import (
 )
 
 func TestHistory_BeforeFinder(t *testing.T) {
-	for _, args := range [][]string{
-		{"history", "--limit", "-1"},
-		{"history", "--matches", "0"},
-	} {
-		if _, err := execute(t, args...); err == nil || errors.Is(err, ipc.ErrDaemonUnavailable) {
-			t.Errorf("homie %s: error = %v, want a flag error", strings.Join(args, " "), err)
-		}
+	tests := []struct {
+		name         string
+		args         []string
+		wantNoDaemon bool
+	}{
+		{name: "negative limit", args: []string{"--limit", "-1"}},
+		{name: "zero matches", args: []string{"--matches", "0"}},
+		{name: "no daemon", wantNoDaemon: true},
 	}
-	if _, err := execute(t, "history"); !errors.Is(err, ipc.ErrDaemonUnavailable) {
-		t.Errorf("homie history without daemon: error = %v, want %v", err, ipc.ErrDaemonUnavailable)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := execute(t, append([]string{"history"}, tt.args...)...)
+			if err == nil || errors.Is(err, ipc.ErrDaemonUnavailable) != tt.wantNoDaemon {
+				t.Fatalf("error = %v, want daemon unavailable %v", err, tt.wantNoDaemon)
+			}
+		})
 	}
 }
 
@@ -99,54 +105,42 @@ func TestHistory(t *testing.T) {
 }
 
 func TestClear(t *testing.T) {
-	db, err := openDB(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Write([]byte("old")); err != nil {
-		t.Fatal(err)
-	}
-	closeDB(db)
+	writeItems(t, mustOpenDB(t, true), "old")
 
 	mustExecute(t, "clear")
 
-	db, err = openDB(false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeDB(db)
+	db := mustOpenDB(t, false)
 	if n, err := db.Count(); err != nil || n != 0 {
 		t.Fatalf("after clear: count = %d, err = %v, want 0", n, err)
 	}
 }
 
 func TestPasteText(t *testing.T) {
-	t.Run("no tmux pane", func(t *testing.T) {
-		t.Setenv("HOMIE_TARGET_PANE", "")
-		var out bytes.Buffer
-		if err := pasteText(&out, "hi"); err != nil || out.String() != "hi" {
-			t.Fatalf("pasteText = %q, %v, want %q", out.String(), err, "hi")
-		}
-	})
-
 	tests := []struct {
 		name     string
+		pane     string
 		failOn   string
 		wantErr  bool
+		wantOut  string
 		wantCall string
 	}{
-		{name: "pastes into the pane", wantCall: "paste-buffer -t %1 -dp"},
-		{name: "load-buffer fails", failOn: "load-buffer", wantErr: true},
-		{name: "paste-buffer fails", failOn: "paste-buffer", wantErr: true, wantCall: "delete-buffer"},
+		{name: "no tmux pane", wantOut: "hi"},
+		{name: "pastes into the pane", pane: "%1", wantCall: "paste-buffer -t %1 -dp"},
+		{name: "load-buffer fails", pane: "%1", failOn: "load-buffer", wantErr: true},
+		{name: "paste-buffer fails", pane: "%1", failOn: "paste-buffer", wantErr: true, wantCall: "delete-buffer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := fakeTmux(t, tt.failOn)
-			t.Setenv("HOMIE_TARGET_PANE", "%1")
+			t.Setenv("HOMIE_TARGET_PANE", tt.pane)
 
-			err := pasteText(&bytes.Buffer{}, "hi")
+			var out bytes.Buffer
+			err := pasteText(&out, "hi")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("pasteText error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if out.String() != tt.wantOut {
+				t.Errorf("output = %q, want %q", out.String(), tt.wantOut)
 			}
 			if got, _ := os.ReadFile(calls); !strings.Contains(string(got), tt.wantCall) {
 				t.Fatalf("tmux calls = %q, want %q", got, tt.wantCall)

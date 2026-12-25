@@ -151,7 +151,7 @@ func TestHandleLoadChannel(t *testing.T) {
 			reader := &mockReader{pages: tt.pages, err: tt.err}
 			s := &session{history: items(tt.initIDs...)}
 
-			// close + Wait -> loader drains queued signals before we assert
+			// close and Wait so the loader drains queued signals before we assert
 			var (
 				wg   sync.WaitGroup
 				done atomic.Bool
@@ -243,7 +243,7 @@ func TestShouldLoadMoreBrowse(t *testing.T) {
 func TestLoadMoreSignalCoalesce(t *testing.T) {
 	t.Parallel()
 
-	// trySignalLoadMore uses a buffered-1 channel -> duplicate sends coalesce.
+	// trySignalLoadMore uses a buffered-1 channel, so duplicate sends coalesce.
 	ch := make(chan struct{}, 1)
 	trySignalLoadMore(ch)
 	trySignalLoadMore(ch)
@@ -317,21 +317,24 @@ func TestFindItemIdxs_options(t *testing.T) {
 	})
 	s := &session{history: items(1)}
 
-	for _, tt := range []struct {
+	tests := []struct {
 		name string
 		opts ListOptions
 		want int
 	}{
 		{"defaults", ListOptions{PromptPosition: config.PromptBottom}, 7},
 		{"top, exact, wrap", ListOptions{PromptPosition: config.PromptTop, ExactMatchOnly: true, PreviewLineWrap: true}, 9},
-	} {
-		var done atomic.Bool
-		if _, err := findItemIdxs(s, make(chan struct{}, 1), &done, tt.opts); err != nil {
-			t.Fatalf("%s: findItemIdxs() failed: %v", tt.name, err)
-		}
-		if gotOpts != tt.want {
-			t.Errorf("%s: %d options, want %d", tt.name, gotOpts, tt.want)
-		}
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var done atomic.Bool
+			if _, err := findItemIdxs(s, make(chan struct{}, 1), &done, tt.opts); err != nil {
+				t.Fatalf("findItemIdxs() failed: %v", err)
+			}
+			if gotOpts != tt.want {
+				t.Errorf("%d options, want %d", gotOpts, tt.want)
+			}
+		})
 	}
 }
 

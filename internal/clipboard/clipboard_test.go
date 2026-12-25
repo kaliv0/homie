@@ -17,7 +17,7 @@ import (
 
 var errWrite = errors.New("write failed")
 
-// mockWriter records writes -> returns errWrite on call number failOn (0 means never).
+// mockWriter records writes and returns errWrite on call number failOn (0 means never).
 type mockWriter struct {
 	items  []string
 	calls  int
@@ -37,17 +37,51 @@ func text(s string) gclip.Data {
 	return gclip.Data{Format: gclip.FmtText, Bytes: []byte(s)}
 }
 
-// assertTrackClipboardDone waits for TrackClipboard to finish and expects a nil error.
-func assertTrackClipboardDone(t *testing.T, done <-chan error) {
+// waitDone returns the error sent on done, failing the test if nothing arrives in time.
+func waitDone(t *testing.T, done <-chan error) error {
 	t.Helper()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatalf("expected nil error, got %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("TrackClipboard did not return")
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatal("goroutine did not return")
+		return nil
 	}
+}
+
+// eventually polls cond until it holds, failing the test with msg on timeout.
+func eventually(t *testing.T, cond func() bool, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal(msg)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// syncWriter records history writes from several goroutines and fails while fail is set.
+type syncWriter struct {
+	mu    sync.Mutex
+	items []string
+	fail  bool
+}
+
+func (s *syncWriter) Write(item []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail {
+		return errWrite
+	}
+	s.items = append(s.items, string(item))
+	return nil
+}
+
+func (s *syncWriter) has(item string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.items, item)
 }
 
 func TestTrackClipboard(t *testing.T) {
@@ -109,71 +143,57 @@ func TestTrackClipboard(t *testing.T) {
 	}
 }
 
-func TestTrackClipboard_ContextCancellation(t *testing.T) {
+func TestTrackClipboard_Stops(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
 
-	done := make(chan error, 1)
-	go func() {
-		done <- TrackClipboard(ctx, &mockWriter{}, make(chan gclip.Data))
-	}()
-
-	cancel()
-	assertTrackClipboardDone(t, done)
-}
-
-func TestTrackClipboard_ChannelClose(t *testing.T) {
-	t.Parallel()
-	ch := make(chan gclip.Data)
-
-	done := make(chan error, 1)
-	go func() {
-		done <- TrackClipboard(t.Context(), &mockWriter{}, ch)
-	}()
-
-	close(ch)
-	assertTrackClipboardDone(t, done)
-}
-
-func TestTrackClipboard_ContextCancelDuringItems(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-
-	ch := make(chan gclip.Data)
-	writer := &mockWriter{}
-
-	done := make(chan error, 1)
-	go func() {
-		done <- TrackClipboard(ctx, writer, ch)
-	}()
-
-	ch <- text("before-cancel")
-	cancel()
-	assertTrackClipboardDone(t, done)
-
-	if len(writer.items) != 1 {
-		t.Errorf("expected 1 item processed before cancel, got %d", len(writer.items))
+	tests := []struct {
+		name      string
+		send      []string
+		closeCh   bool // stop by closing the channel instead of cancelling ctx
+		wantItems int
+	}{
+		{name: "context cancellation"},
+		{name: "channel close", closeCh: true},
+		{name: "context cancel during items", send: []string{"before-cancel"}, wantItems: 1},
 	}
-}
 
-// failingWriter fails while fail is true.
-type failingWriter struct{ fail bool }
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ch := make(chan gclip.Data)
+			writer := &mockWriter{}
 
-func (f *failingWriter) Write([]byte) error {
-	if f.fail {
-		return errWrite
+			done := make(chan error, 1)
+			go func() { done <- TrackClipboard(ctx, writer, ch) }()
+
+			for _, s := range tt.send {
+				ch <- text(s)
+			}
+			if tt.closeCh {
+				close(ch)
+			} else {
+				cancel()
+			}
+			if err := waitDone(t, done); err != nil {
+				t.Fatalf("TrackClipboard() = %v, want nil", err)
+			}
+			if len(writer.items) != tt.wantItems {
+				t.Errorf("expected %d items processed before stop, got %d", tt.wantItems, len(writer.items))
+			}
+		})
 	}
-	return nil
 }
 
 func TestHistoryWriter(t *testing.T) {
 	t.Parallel()
 
-	inner := &failingWriter{fail: true}
+	inner := &syncWriter{fail: true}
 	gaveUp := 0
 	s := NewHistoryWriter(inner, func() { gaveUp++ })
 
-	// Failures are swallowed; a success resets the count.
+	// Failures are swallowed, and a success resets the count.
 	for range maxSaveFailures - 1 {
 		if err := s.Write([]byte("x")); err != nil {
 			t.Fatalf("Write() = %v, want nil", err)
@@ -285,11 +305,8 @@ func TestWatcher_Watch(t *testing.T) {
 	defer cancel()
 	changes := w.Watch(ctx)
 
-	deadline := time.Now().Add(2 * time.Second)
 	// the second read means the first round, including its failed Sensitive check, is done
-	for fc.readCount() < 2 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	eventually(t, func() bool { return fc.readCount() >= 2 }, "clipboard was not polled twice")
 	fc.set(func(f *fakeClipboard) { f.text, f.sensitiveErr, f.sensitive = []byte("secret"), nil, true })
 
 	select {
@@ -388,29 +405,6 @@ func TestWriteSelection(t *testing.T) {
 	}
 }
 
-// syncWriter records history writes from several goroutines and fails while fail is set.
-type syncWriter struct {
-	mu    sync.Mutex
-	items []string
-	fail  bool
-}
-
-func (s *syncWriter) Write(item []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.fail {
-		return errWrite
-	}
-	s.items = append(s.items, string(item))
-	return nil
-}
-
-func (s *syncWriter) has(item string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Contains(s.items, item)
-}
-
 func startDaemon(t *testing.T, ctx context.Context, fc *fakeClipboard, history Writer) (string, <-chan error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "homie.sock")
@@ -423,17 +417,6 @@ func startDaemon(t *testing.T, ctx context.Context, fc *fakeClipboard, history W
 	return path, done
 }
 
-func waitDone(t *testing.T, done <-chan error) error {
-	t.Helper()
-	select {
-	case err := <-done:
-		return err
-	case <-time.After(2 * time.Second):
-		t.Fatal("RunDaemon did not return")
-		return nil
-	}
-}
-
 func TestRunDaemon(t *testing.T) {
 	t.Parallel()
 
@@ -442,13 +425,7 @@ func TestRunDaemon(t *testing.T) {
 	history := &syncWriter{}
 	path, done := startDaemon(t, ctx, fc, history)
 
-	deadline := time.Now().Add(2 * time.Second)
-	for !history.has("copied") {
-		if time.Now().After(deadline) {
-			t.Fatal("clipboard change was not saved")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	eventually(t, func() bool { return history.has("copied") }, "clipboard change was not saved")
 
 	if err := WriteSelection(path, "picked"); err != nil {
 		t.Fatalf("WriteSelection() failed: %v", err)

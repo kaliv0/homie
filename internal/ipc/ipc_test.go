@@ -15,13 +15,21 @@ import (
 	"time"
 )
 
-func startServer(t *testing.T, handle Handle) (path string, stop func() error) {
+// listen binds a socket in a temp dir and closes it after the test.
+func listen(t *testing.T) (string, net.Listener) {
 	t.Helper()
-	path = filepath.Join(t.TempDir(), "homie.sock")
+	path := filepath.Join(t.TempDir(), "homie.sock")
 	ln, err := Listen(path)
 	if err != nil {
 		t.Fatalf("Listen() failed: %v", err)
 	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return path, ln
+}
+
+func startServer(t *testing.T, handle Handle) (path string, stop func() error) {
+	t.Helper()
+	path, ln := listen(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() { errCh <- Serve(ctx, ln, path, handle) }()
@@ -94,12 +102,7 @@ func TestCall_payloadTooLarge(t *testing.T) {
 func TestCall_noResponse(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "homie.sock")
-	ln, err := Listen(path)
-	if err != nil {
-		t.Fatalf("Listen() failed: %v", err)
-	}
-	defer func() { _ = ln.Close() }()
+	path, ln := listen(t)
 	go func() {
 		if conn, err := ln.Accept(); err == nil {
 			_ = conn.Close()
@@ -124,12 +127,7 @@ func TestCall_daemonDown(t *testing.T) {
 func TestListen_bindsSocket(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join(t.TempDir(), "homie.sock")
-	ln, err := Listen(path)
-	if err != nil {
-		t.Fatalf("Listen() failed: %v", err)
-	}
-	defer func() { _ = ln.Close() }()
+	path, _ := listen(t)
 
 	conn, err := net.DialTimeout("unix", path, time.Second)
 	if err != nil {
@@ -189,29 +187,30 @@ func TestServe_acceptErrors(t *testing.T) {
 func TestReadWriteFrame(t *testing.T) {
 	t.Parallel()
 
-	var buf bytes.Buffer
-	want := []byte("abc")
-	if err := writeFrame(&buf, want); err != nil {
-		t.Fatalf("writeFrame() failed: %v", err)
-	}
-	got, err := readFrame(&buf)
-	if err != nil {
-		t.Fatalf("readFrame() failed: %v", err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("got %q, want %q", got, want)
+	tests := []struct {
+		name    string
+		payload []byte
+		want    []byte
+	}{
+		{"text", []byte("abc"), []byte("abc")},
+		{"empty reads back nil", nil, nil},
 	}
 
-	buf.Reset()
-	if err := writeFrame(&buf, nil); err != nil {
-		t.Fatalf("writeFrame(nil) failed: %v", err)
-	}
-	got, err = readFrame(&buf)
-	if err != nil {
-		t.Fatalf("readFrame() empty failed: %v", err)
-	}
-	if got != nil {
-		t.Fatalf("got %q, want nil", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var buf bytes.Buffer
+			if err := writeFrame(&buf, tt.payload); err != nil {
+				t.Fatalf("writeFrame() failed: %v", err)
+			}
+			got, err := readFrame(&buf)
+			if err != nil {
+				t.Fatalf("readFrame() failed: %v", err)
+			}
+			if !bytes.Equal(got, tt.want) || (tt.want == nil && got != nil) {
+				t.Fatalf("got %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 

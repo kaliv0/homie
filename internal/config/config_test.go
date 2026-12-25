@@ -30,6 +30,29 @@ func mustDBPath(t *testing.T) string {
 	return path
 }
 
+// setRunDir points the Linux /run/user root at dir for the test.
+func setRunDir(t *testing.T, dir string) {
+	t.Helper()
+	orig := runDir
+	runDir = dir
+	t.Cleanup(func() { runDir = orig })
+}
+
+// assertDir checks dir exists as a directory with mode perm.
+func assertDir(t *testing.T, dir string, perm os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("expected directory %q to be created: %v", dir, err)
+	}
+	if !info.IsDir() {
+		t.Errorf("expected %q to be a directory", dir)
+	}
+	if info.Mode().Perm() != perm {
+		t.Errorf("expected permissions %o, got %o", perm, info.Mode().Perm())
+	}
+}
+
 func TestDBPath(t *testing.T) {
 	tests := []struct {
 		name string
@@ -66,30 +89,8 @@ func TestDBPath(t *testing.T) {
 			if want := tt.want(root); path != want {
 				t.Errorf("expected path=%q, got %q", want, path)
 			}
-
-			dir := filepath.Dir(path)
-			info, err := os.Stat(dir)
-			if err != nil {
-				t.Fatalf("expected directory %q to be created: %v", dir, err)
-			}
-			if !info.IsDir() {
-				t.Errorf("expected %q to be a directory", dir)
-			}
-			if info.Mode().Perm() != dbConfDirPerm {
-				t.Errorf("expected permissions %o, got %o", dbConfDirPerm, info.Mode().Perm())
-			}
+			assertDir(t, filepath.Dir(path), dbConfDirPerm)
 		})
-	}
-}
-
-func TestDBPath_Idempotent(t *testing.T) {
-	resetDBPath(t, t.TempDir())
-
-	path1 := mustDBPath(t)
-	path2 := mustDBPath(t)
-
-	if path1 != path2 {
-		t.Errorf("DBPath() not idempotent: %q != %q", path1, path2)
 	}
 }
 
@@ -127,9 +128,7 @@ func TestPIDPath(t *testing.T) {
 			t.Skip("linux-only fallback")
 		}
 		resetPIDPath(t, "")
-		orig := runDir
-		runDir = t.TempDir() // no $UID subdir -> falls through to cache dir
-		t.Cleanup(func() { runDir = orig })
+		setRunDir(t, t.TempDir()) // no $UID subdir, so it falls through to the cache dir
 		cache := t.TempDir()
 		t.Setenv("XDG_CACHE_HOME", cache)
 
@@ -137,25 +136,27 @@ func TestPIDPath(t *testing.T) {
 		if want := filepath.Join(cache, dbSubdirName, pidFileName); path != want {
 			t.Errorf("expected path=%q, got %q", want, path)
 		}
-		dir := filepath.Dir(path)
-		info, err := os.Stat(dir)
-		if err != nil {
-			t.Fatalf("expected directory %q to be created: %v", dir, err)
-		}
-		if info.Mode().Perm() != runtimeDirPerm {
-			t.Errorf("expected permissions %o, got %o", runtimeDirPerm, info.Mode().Perm())
-		}
+		assertDir(t, filepath.Dir(path), runtimeDirPerm)
 	})
 }
 
-func TestPIDPath_Idempotent(t *testing.T) {
-	resetPIDPath(t, t.TempDir())
+func TestPaths_Idempotent(t *testing.T) {
+	tests := []struct {
+		name  string
+		reset func(t *testing.T, xdg string)
+		path  func(t *testing.T) string
+	}{
+		{"DBPath", resetDBPath, mustDBPath},
+		{"PIDPath", resetPIDPath, mustPIDPath},
+	}
 
-	path1 := mustPIDPath(t)
-	path2 := mustPIDPath(t)
-
-	if path1 != path2 {
-		t.Errorf("PIDPath() not idempotent: %q != %q", path1, path2)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.reset(t, t.TempDir())
+			if path1, path2 := tt.path(t), tt.path(t); path1 != path2 {
+				t.Errorf("%s() not idempotent: %q != %q", tt.name, path1, path2)
+			}
+		})
 	}
 }
 
@@ -179,9 +180,7 @@ func TestRuntimeDir_fallbacks(t *testing.T) {
 	isolate := func(t *testing.T) (runRoot, cache string) {
 		t.Helper()
 		runRoot = t.TempDir()
-		orig := runDir
-		runDir = runRoot
-		t.Cleanup(func() { runDir = orig })
+		setRunDir(t, runRoot)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
@@ -284,9 +283,7 @@ func TestPaths_dirNotCreatable(t *testing.T) {
 	}
 
 	resetPIDPath(t, "")
-	orig := runDir
-	runDir = t.TempDir()
-	t.Cleanup(func() { runDir = orig })
+	setRunDir(t, t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", file)
 	if _, err := PIDPath(); err == nil {
 		t.Error("PIDPath: expected error when the runtime dir is under a file")

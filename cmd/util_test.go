@@ -17,6 +17,7 @@ import (
 	"github.com/kaliv0/homie/internal/config"
 	"github.com/kaliv0/homie/internal/daemon"
 	"github.com/kaliv0/homie/internal/ipc"
+	"github.com/kaliv0/homie/internal/storage"
 )
 
 const (
@@ -139,13 +140,33 @@ type outputCase struct {
 func checkOutput(t *testing.T, tests []outputCase) {
 	t.Helper()
 	for _, tt := range tests {
-		out, err := execute(t, tt.args...)
-		if (err != nil) != tt.wantErr {
-			t.Errorf("homie %s: error = %v, wantErr %v", strings.Join(tt.args, " "), err, tt.wantErr)
-			continue
-		}
-		if !strings.Contains(out, tt.want) {
-			t.Errorf("homie %s: output missing %q", strings.Join(tt.args, " "), tt.want)
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			out, err := execute(t, tt.args...)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !strings.Contains(out, tt.want) {
+				t.Errorf("output missing %q", tt.want)
+			}
+		})
+	}
+}
+
+func mustOpenDB(t *testing.T, withSetup bool) *storage.Repository {
+	t.Helper()
+	db, err := openDB(withSetup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { closeDB(db) })
+	return db
+}
+
+func writeItems(t *testing.T, db *storage.Repository, texts ...string) {
+	t.Helper()
+	for _, text := range texts {
+		if err := db.Write([]byte(text)); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -33,7 +33,7 @@ func setupTestDB(t *testing.T) *Repository {
 	return repo
 }
 
-// insertItem inserts a row directly -> bypasses Write so tests control the timestamp.
+// insertItem inserts a row directly, bypassing Write so tests control the timestamp.
 func insertItem(t *testing.T, repo *Repository, text string, ts time.Time) {
 	t.Helper()
 	_, err := repo.db.Exec(
@@ -50,7 +50,7 @@ func hashOf(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// seedItems inserts item-0..item-(n-1) with timestamps spaced 1s apart -> item-(n-1) is newest.
+// seedItems inserts item-0..item-(n-1) with timestamps spaced 1s apart, so item-(n-1) is newest.
 func seedItems(t *testing.T, repo *Repository, n int) {
 	t.Helper()
 	base := time.Now().Add(-time.Duration(n-1) * time.Second)
@@ -77,6 +77,14 @@ func assertCount(t *testing.T, repo *Repository, expected int) {
 	}
 	if count != expected {
 		t.Errorf("expected count=%d, got %d", expected, count)
+	}
+}
+
+// mustWrite calls repo.Write and fails the test on error.
+func mustWrite(t *testing.T, repo *Repository, text string) {
+	t.Helper()
+	if err := repo.Write([]byte(text)); err != nil {
+		t.Fatalf("Write(%q) failed: %v", text, err)
 	}
 }
 
@@ -111,11 +119,24 @@ func TestNewRepository(t *testing.T) {
 	}
 }
 
-func TestNewRepository_InvalidPath(t *testing.T) {
+func TestNewRepository_Errors(t *testing.T) {
 	t.Parallel()
-	_, err := NewRepository("/nonexistent/path/to/db.sqlite")
-	if err == nil {
-		t.Fatal("expected error for invalid path, got nil")
+	tests := []struct {
+		name string
+		path func(t *testing.T) string
+	}{
+		{"invalid path", func(*testing.T) string { return "/nonexistent/path/to/db.sqlite" }},
+		{"path with question mark", func(t *testing.T) string { return filepath.Join(t.TempDir(), "odd?.db") }},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := tt.path(t)
+			if _, err := NewRepository(path); err == nil {
+				t.Fatalf("NewRepository(%q): expected error, got nil", path)
+			}
+		})
 	}
 }
 
@@ -162,14 +183,6 @@ func TestNewRepository_PragmasPerConnection(t *testing.T) {
 	}
 }
 
-func TestNewRepository_PathWithQuestionMark(t *testing.T) {
-	t.Parallel()
-	_, err := NewRepository(filepath.Join(t.TempDir(), "odd?.db"))
-	if err == nil {
-		t.Fatal("expected error for path containing '?', got nil")
-	}
-}
-
 func TestAutoMigrate(t *testing.T) {
 	t.Parallel()
 	repo := setupTestDB(t)
@@ -199,6 +212,17 @@ func TestAutoMigrate_UniqueTextHash(t *testing.T) {
 	}
 }
 
+func TestAutoMigrate_IndexNameTaken(t *testing.T) {
+	t.Parallel()
+	repo := setupTestDB(t)
+	if _, err := repo.db.Exec(`DROP INDEX idx_time_stamp; CREATE TABLE idx_time_stamp (x)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.AutoMigrate(); err == nil {
+		t.Fatal("expected error when idx_time_stamp is taken by a table")
+	}
+}
+
 func TestSetDBFilesPermissions(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -222,17 +246,6 @@ func TestSetDBFilesPermissions(t *testing.T) {
 		if perm := info.Mode().Perm(); perm != dbFilePerm {
 			t.Errorf("%q: expected mode %04o, got %04o", path, dbFilePerm, perm)
 		}
-	}
-}
-
-func TestAutoMigrate_IndexNameTaken(t *testing.T) {
-	t.Parallel()
-	repo := setupTestDB(t)
-	if _, err := repo.db.Exec(`DROP INDEX idx_time_stamp; CREATE TABLE idx_time_stamp (x)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := repo.AutoMigrate(); err == nil {
-		t.Fatal("expected error when idx_time_stamp is taken by a table")
 	}
 }
 
@@ -292,9 +305,7 @@ func TestWrite(t *testing.T) {
 			t.Parallel()
 			repo := setupTestDB(t)
 			for _, text := range tt.texts {
-				if err := repo.Write([]byte(text)); err != nil {
-					t.Fatalf("Write(%q) failed: %v", text, err)
-				}
+				mustWrite(t, repo, text)
 			}
 			want := slices.Clone(tt.texts)
 			slices.Reverse(want) // Read is newest-first
@@ -307,14 +318,10 @@ func TestWrite_Deduplication(t *testing.T) {
 	t.Parallel()
 	repo := setupTestDB(t)
 
-	if err := repo.Write([]byte("same")); err != nil {
-		t.Fatalf("first Write() failed: %v", err)
-	}
+	mustWrite(t, repo, "same")
 	ts1 := mustRead(t, repo, nil, 10)[0].TimeStamp
 
-	if err := repo.Write([]byte("same")); err != nil {
-		t.Fatalf("second Write() failed: %v", err)
-	}
+	mustWrite(t, repo, "same")
 	items := mustRead(t, repo, nil, 10)
 	if len(items) != 1 {
 		t.Fatalf("expected 1 item after dedup, got %d", len(items))
@@ -348,9 +355,7 @@ func TestWrite_MultipleUniqueItems(t *testing.T) {
 	t.Parallel()
 	repo := setupTestDB(t)
 	for i := range 20 {
-		if err := repo.Write(fmt.Appendf(nil, "item-%d", i)); err != nil {
-			t.Fatalf("Write(item-%d) failed: %v", i, err)
-		}
+		mustWrite(t, repo, fmt.Sprintf("item-%d", i))
 	}
 	assertCount(t, repo, 20)
 }
@@ -428,9 +433,7 @@ func TestRead_AfterWithChanges(t *testing.T) {
 			insertItem(t, repo, "new", time.Now().Add(time.Hour))
 		}, []string{"item-2", "item-1", "item-0"}},
 		{"older item copied again", func(t *testing.T, repo *Repository) {
-			if err := repo.Write([]byte("item-1")); err != nil {
-				t.Fatalf("Write() failed: %v", err)
-			}
+			mustWrite(t, repo, "item-1")
 		}, []string{"item-2", "item-0"}},
 		{"newest items deleted", func(t *testing.T, repo *Repository) {
 			if _, err := repo.db.Exec(`DELETE FROM clipboard_items WHERE clip_text IN ('item-4', 'item-3')`); err != nil {
@@ -545,17 +548,13 @@ func TestReset(t *testing.T) {
 	t.Parallel()
 	repo := setupTestDB(t)
 
-	if err := repo.Write([]byte("before-reset")); err != nil {
-		t.Fatalf("Write() failed: %v", err)
-	}
+	mustWrite(t, repo, "before-reset")
 	if err := repo.Reset(); err != nil {
 		t.Fatalf("Reset() failed: %v", err)
 	}
 	assertCount(t, repo, 0)
 
-	if err := repo.Write([]byte("after-reset")); err != nil {
-		t.Fatalf("Write() after reset failed: %v", err)
-	}
+	mustWrite(t, repo, "after-reset")
 	assertClipTexts(t, mustRead(t, repo, nil, 10), []string{"after-reset"})
 }
 
@@ -609,7 +608,7 @@ func TestCleanOldHistory_Threshold(t *testing.T) {
 	}
 }
 
-// TestWrite_ErrorsHideContent checks storage errors never carry clipboard text or its hash -> they end up in the log.
+// TestWrite_ErrorsHideContent checks storage errors never carry clipboard text or its hash, since they end up in the log.
 func TestWrite_ErrorsHideContent(t *testing.T) {
 	const secret = "hunter2-secret"
 	hash := hashOf(secret)
@@ -629,9 +628,7 @@ func TestWrite_ErrorsHideContent(t *testing.T) {
 	}{
 		{"insert", func(t *testing.T, repo *Repository) { block(t, repo, "INSERT") }},
 		{"update", func(t *testing.T, repo *Repository) {
-			if err := repo.Write([]byte(secret)); err != nil {
-				t.Fatal(err)
-			}
+			mustWrite(t, repo, secret)
 			block(t, repo, "UPDATE")
 		}},
 		{"closed db", func(t *testing.T, repo *Repository) { _ = repo.Close() }},

@@ -68,15 +68,6 @@ func TestDaemonLifecycle(t *testing.T) {
 	}
 }
 
-func writeItems(t *testing.T, db *storage.Repository, texts ...string) {
-	t.Helper()
-	for _, text := range texts {
-		if err := db.Write([]byte(text)); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func waitForCount(t *testing.T, db *storage.Repository, want int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -93,11 +84,7 @@ func waitForCount(t *testing.T, db *storage.Repository, want int) {
 }
 
 func TestHousekeep(t *testing.T) {
-	db, err := openDB(true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeDB(db)
+	db := mustOpenDB(t, true)
 	cfg := &config.Config{Threshold: 1, Keep: 1}
 
 	t.Run("no interval cleans once", func(t *testing.T) {

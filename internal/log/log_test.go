@@ -27,6 +27,16 @@ func readLog(t *testing.T, path string) string {
 	return string(data)
 }
 
+// unopenableLogPath returns a log path whose parent is a regular file, so opening it fails.
+func unopenableLogPath(t *testing.T) string {
+	t.Helper()
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, nil, logFilePerm); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(blocker, "homie.log")
+}
+
 // captureStderr redirects os.Stderr while fn runs and returns what was written.
 func captureStderr(t *testing.T, fn func()) string {
 	t.Helper()
@@ -125,11 +135,7 @@ func TestConfigure_DevNull(t *testing.T) {
 
 func TestConfigure_OpenFailureFallsBackToStderr(t *testing.T) {
 	resetLog(t)
-	blocker := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(blocker, nil, logFilePerm); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(blocker, "homie.log") // parent is a file -> open fails
+	path := unopenableLogPath(t)
 
 	stderr := captureStderr(t, func() {
 		Configure(path)
@@ -235,11 +241,7 @@ func TestTrim(t *testing.T) {
 
 	t.Run("stat error", func(t *testing.T) {
 		resetLog(t)
-		blocker := filepath.Join(t.TempDir(), "file")
-		if err := os.WriteFile(blocker, nil, logFilePerm); err != nil {
-			t.Fatal(err)
-		}
-		Configure(filepath.Join(blocker, "homie.log"))
+		Configure(unopenableLogPath(t))
 		if err := Trim(0); err == nil {
 			t.Fatal("expected stat error when the parent is a file")
 		}
@@ -311,11 +313,7 @@ func TestFatal(t *testing.T) {
 	})
 
 	t.Run("open failure prints once", func(t *testing.T) {
-		blocker := filepath.Join(t.TempDir(), "file")
-		if err := os.WriteFile(blocker, nil, logFilePerm); err != nil {
-			t.Fatal(err)
-		}
-		stderr := run(t, filepath.Join(blocker, "homie.log"), false)
+		stderr := run(t, unopenableLogPath(t), false)
 		if n := strings.Count(stderr, "fatal-line"); n != 1 {
 			t.Errorf("fatal-line printed %d times, want 1: %q", n, stderr)
 		}

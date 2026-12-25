@@ -205,29 +205,32 @@ func waitUntilRunning() error {
 }
 
 func waitUntil(action string, ready func() (bool, error)) error {
-	deadline := time.Now().Add(daemonTimeout)
-	for time.Now().Before(deadline) {
-		ok, err := ready()
-		if err != nil {
-			return err
-		}
-		if ok {
-			return nil
-		}
-		time.Sleep(pollInterval)
+	ok, err := poll(daemonTimeout, pollInterval, ready)
+	if err == nil && !ok {
+		err = fmt.Errorf("timed out waiting for daemon to %s after %s", action, daemonTimeout)
 	}
-	return fmt.Errorf("timed out waiting for daemon to %s after %s", action, daemonTimeout)
+	return err
 }
 
 // retry calls fn until it succeeds or lockWait passes.
 func retry(fn func() error) error {
-	deadline := time.Now().Add(lockWait)
+	var last error
+	_, _ = poll(lockWait, lockPoll, func() (bool, error) {
+		last = fn()
+		return last == nil, nil
+	})
+	return last
+}
+
+// poll calls fn every interval until it reports done, fails, or budget passes.
+func poll(budget, interval time.Duration, fn func() (bool, error)) (bool, error) {
+	deadline := time.Now().Add(budget)
 	for {
-		err := fn()
-		if err == nil || !time.Now().Before(deadline) {
-			return err
+		done, err := fn()
+		if done || err != nil || !time.Now().Before(deadline) {
+			return done, err
 		}
-		time.Sleep(lockPoll)
+		time.Sleep(interval)
 	}
 }
 

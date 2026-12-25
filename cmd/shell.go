@@ -3,7 +3,6 @@ package cmd
 import (
 	_ "embed"
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -38,12 +37,11 @@ Then reload your shell.`,
 				return err
 			}
 
-			cmd.SetOut(os.Stdout)
 			switch shell {
 			case "bash":
-				cmd.Println(bashConfig)
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), bashConfig)
 			case "zsh":
-				cmd.Println(zshConfig)
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), zshConfig)
 			}
 			return nil
 		},

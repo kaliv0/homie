@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -33,11 +32,11 @@ Then reload your shell.`,
 
 			switch shell {
 			case "bash":
-				if err := cmd.Root().GenBashCompletion(os.Stdout); err != nil {
+				if err := cmd.Root().GenBashCompletion(cmd.OutOrStdout()); err != nil {
 					return fmt.Errorf("failed to generate bash completion: %w", err)
 				}
 			case "zsh":
-				if err := cmd.Root().GenZshCompletion(os.Stdout); err != nil {
+				if err := cmd.Root().GenZshCompletion(cmd.OutOrStdout()); err != nil {
 					return fmt.Errorf("failed to generate zsh completion: %w", err)
 				}
 			}

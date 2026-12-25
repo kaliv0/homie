@@ -36,17 +36,12 @@ type session struct {
 // browseNearEnd is how close the cursor must be to the last matched row on overscroll to fetch another page.
 const browseNearEnd = 1
 
-// findFunc matches fzfx.FindMulti.
-type findFunc = func(slice any, itemFunc func(i int) string, opts ...fzfx.Option) ([]int, error)
+// findMulti opens the go-fzfx terminal UI.
+var findMulti = fzfx.FindMulti
 
 // ListHistory loads clipboard history and presents a fuzzy finder.
 // Caller owns db open/close. ListHistory stops pagination before return -> safe to Close after.
 func ListHistory(db HistoryReader, opts ListOptions) (string, error) {
-	return listHistory(db, opts, fzfx.FindMulti)
-}
-
-// listHistory is ListHistory with the finder UI passed in, so tests can run it without a terminal.
-func listHistory(db HistoryReader, opts ListOptions, find findFunc) (string, error) {
 	history, last, err := readPage(db, nil, opts.Limit)
 	if err != nil {
 		return "", err
@@ -71,7 +66,7 @@ func listHistory(db HistoryReader, opts ListOptions, find findFunc) (string, err
 	}
 	defer stop()
 
-	idxs, err := findItemIdxs(s, loadMore, &done, opts, find)
+	idxs, err := findItemIdxs(s, loadMore, &done, opts)
 	if err != nil {
 		return "", err
 	}
@@ -170,7 +165,7 @@ func (c *callbacks) onCursor(query string, cursorIndex, matchCount int, moved bo
 	}
 }
 
-func findItemIdxs(s *session, loadMore chan struct{}, done *atomic.Bool, opts ListOptions, find findFunc) ([]int, error) {
+func findItemIdxs(s *session, loadMore chan struct{}, done *atomic.Bool, opts ListOptions) ([]int, error) {
 	cb := &callbacks{s: s, loadMore: loadMore, done: done, minMatches: opts.MinSearchMatches}
 	findOpts := []fzfx.Option{
 		fzfx.WithPreviewWindow(cb.preview),
@@ -196,7 +191,7 @@ func findItemIdxs(s *session, loadMore chan struct{}, done *atomic.Bool, opts Li
 		findOpts = append(findOpts, fzfx.WithPreviewLineWrap())
 	}
 
-	idxs, err := find(&s.history, s.item, findOpts...)
+	idxs, err := findMulti(&s.history, s.item, findOpts...)
 	if err != nil && !errors.Is(err, fzfx.ErrAbort) {
 		return nil, err
 	}

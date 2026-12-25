@@ -3,6 +3,7 @@ package clipboard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -384,5 +385,106 @@ func TestWriteSelection(t *testing.T) {
 	}
 	if text := <-got; text != "hello" {
 		t.Fatalf("daemon got %q, want %q", text, "hello")
+	}
+}
+
+// syncWriter records history writes from several goroutines and fails while fail is set.
+type syncWriter struct {
+	mu    sync.Mutex
+	items []string
+	fail  bool
+}
+
+func (s *syncWriter) Write(item []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fail {
+		return errWrite
+	}
+	s.items = append(s.items, string(item))
+	return nil
+}
+
+func (s *syncWriter) has(item string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Contains(s.items, item)
+}
+
+func startDaemon(t *testing.T, ctx context.Context, fc *fakeClipboard, history Writer) (string, <-chan error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "homie.sock")
+	ln, err := ipc.Listen(path)
+	if err != nil {
+		t.Fatalf("Listen() failed: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- RunDaemon(ctx, &Watcher{sysClip: fc}, history, ln, path) }()
+	return path, done
+}
+
+func waitDone(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunDaemon did not return")
+		return nil
+	}
+}
+
+func TestRunDaemon(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	fc := &fakeClipboard{text: []byte("copied")}
+	history := &syncWriter{}
+	path, done := startDaemon(t, ctx, fc, history)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for !history.has("copied") {
+		if time.Now().After(deadline) {
+			t.Fatal("clipboard change was not saved")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if err := WriteSelection(path, "picked"); err != nil {
+		t.Fatalf("WriteSelection() failed: %v", err)
+	}
+	if !history.has("picked") {
+		t.Fatal("selection was not saved")
+	}
+	var clip string
+	fc.set(func(f *fakeClipboard) { clip = string(f.text) })
+	if clip != "picked" {
+		t.Errorf("clipboard = %q, want %q", clip, "picked")
+	}
+
+	cancel()
+	if err := waitDone(t, done); err != nil {
+		t.Fatalf("RunDaemon() = %v, want nil", err)
+	}
+	if err := WriteSelection(path, "late"); !errors.Is(err, ipc.ErrDaemonUnavailable) {
+		t.Fatalf("after shutdown: error = %v, want %v", err, ipc.ErrDaemonUnavailable)
+	}
+}
+
+func TestRunDaemon_GivesUp(t *testing.T) {
+	t.Parallel()
+
+	path, done := startDaemon(t, t.Context(), &fakeClipboard{}, &syncWriter{fail: true})
+	for i := range maxSaveFailures {
+		if err := WriteSelection(path, fmt.Sprintf("item-%d", i)); err != nil {
+			t.Fatalf("WriteSelection(%d) failed: %v", i, err)
+		}
+	}
+
+	if err := waitDone(t, done); !errors.Is(err, errWrite) {
+		t.Fatalf("RunDaemon() = %v, want wrapping %v", err, errWrite)
+	}
+	if err := WriteSelection(path, "late"); !errors.Is(err, ipc.ErrDaemonUnavailable) {
+		t.Fatalf("after giving up: error = %v, want %v", err, ipc.ErrDaemonUnavailable)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -179,6 +180,30 @@ func HandleSelection(w *Watcher, history Writer) ipc.Handle {
 		}
 		return history.Write(payload)
 	}
+}
+
+// RunDaemon serves CLI selections on ln and saves clipboard changes to history until ctx is done.
+// It owns ln: the listener is closed and sockPath removed on return.
+func RunDaemon(ctx context.Context, w *Watcher, history Writer, ln net.Listener, sockPath string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	writer := NewHistoryWriter(history, cancel)
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := ipc.Serve(ctx, ln, sockPath, HandleSelection(w, writer)); err != nil {
+			log.Println(err)
+		}
+	})
+
+	err := TrackClipboard(ctx, writer, w.Watch(ctx))
+	// cancel ctx so ipc.Serve exits even when TrackClipboard returned on its own
+	cancel()
+	wg.Wait()
+	if err == nil {
+		err = writer.Err() // non-zero exit when saves kept failing
+	}
+	return err
 }
 
 // TrackClipboard watches for clipboard text changes and persists them.

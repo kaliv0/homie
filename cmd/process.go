@@ -71,20 +71,20 @@ var (
 		Use:                   "status",
 		Short:                 "Show clipboard manager daemon status",
 		DisableFlagsInUseLine: true,
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			running, pid, err := daemon.Status()
 			if err != nil {
 				return err
 			}
 			if running && daemon.SocketReady() {
-				fmt.Printf("running (pid %d)\n", pid)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "running (pid %d)\n", pid)
 				return nil
 			}
 			if running {
-				fmt.Printf("running (pid %d) but socket missing. Run: 'homie restart'\n", pid)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "running (pid %d) but socket missing. Run: 'homie restart'\n", pid)
 				return nil
 			}
-			fmt.Println("not running")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "not running")
 			return nil
 		},
 	}
@@ -128,7 +128,7 @@ func runProcess(cfg *config.Config) error {
 		return fmt.Errorf("failed to initialize clipboard: %w", err)
 	}
 
-	// Bind before cleanup -> homie start sees the socket in time.
+	// bind before housekeeping, so a failed bind exits before any cleanup
 	sockPath, err := config.SocketPath()
 	if err != nil {
 		return err
@@ -138,33 +138,24 @@ func runProcess(cfg *config.Config) error {
 		return err
 	}
 
-	watcher := &clipboard.Watcher{}
-	writer := clipboard.NewHistoryWriter(db, stop)
 	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := ipc.Serve(ctx, ln, sockPath, clipboard.HandleSelection(watcher, writer)); err != nil {
-			log.Println(err)
-		}
-	})
-
-	cleanHistory(db, cfg)
-	wg.Go(func() {
-		daemon.RunEvery(ctx, time.Duration(cfg.CleanupInterval)*time.Hour, func() {
-			if err := log.Trim(maxLogBytes); err != nil {
-				log.Println(err)
-			}
-			cleanHistory(db, cfg)
-		})
-	})
-
-	err = clipboard.TrackClipboard(ctx, writer, watcher.Watch(ctx))
-	// cancel ctx so ipc.Serve and housekeeping exit even when TrackClipboard returned on its own
+	wg.Go(func() { housekeep(ctx, db, cfg, time.Duration(cfg.CleanupInterval)*time.Hour) })
+	err = clipboard.RunDaemon(ctx, &clipboard.Watcher{}, db, ln, sockPath)
+	// cancel ctx so housekeeping exits even when RunDaemon returned on its own
 	stop()
 	wg.Wait()
-	if err == nil {
-		err = writer.Err() // non-zero exit when saves kept failing
-	}
 	return err
+}
+
+// housekeep cleans history at start, then trims the log and history every interval until ctx is done.
+func housekeep(ctx context.Context, db *storage.Repository, cfg *config.Config, interval time.Duration) {
+	cleanHistory(db, cfg)
+	daemon.RunEvery(ctx, interval, func() {
+		if err := log.Trim(maxLogBytes); err != nil {
+			log.Println(err)
+		}
+		cleanHistory(db, cfg)
+	})
 }
 
 // cleanHistory trims history per the ttl or size settings and logs failures.

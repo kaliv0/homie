@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -60,7 +61,7 @@ var (
 			if !shouldPaste {
 				return nil
 			}
-			return pasteText(output)
+			return pasteText(cmd.OutOrStdout(), output)
 		},
 	}
 
@@ -80,13 +81,16 @@ var (
 	}
 )
 
+// listHistory opens the finder UI.
+var listHistory = finder.ListHistory
+
 func fetchDisplayHistory(cfg *config.Config) (string, error) {
 	db, err := openDB(false)
 	if err != nil {
 		return "", err
 	}
 	defer closeDB(db)
-	return finder.ListHistory(db, finder.ListOptions{
+	return listHistory(db, finder.ListOptions{
 		PromptPosition:      cfg.PromptPosition,
 		Limit:               cfg.Limit,
 		MinSearchMatches:    cfg.MinSearchMatches,
@@ -96,10 +100,10 @@ func fetchDisplayHistory(cfg *config.Config) (string, error) {
 	})
 }
 
-func pasteText(text string) error {
+func pasteText(out io.Writer, text string) error {
 	targetPane := os.Getenv("HOMIE_TARGET_PANE")
 	if targetPane == "" {
-		fmt.Print(text)
+		_, _ = fmt.Fprint(out, text)
 		return nil
 	}
 

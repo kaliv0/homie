@@ -2,7 +2,7 @@ package cmd
 
 import (
 	_ "embed"
-	"os"
+	"fmt"
 
 	"github.com/spf13/cobra"
 
@@ -24,8 +24,7 @@ $ tmux source-file "$HOME/.tmux.conf"
 Requires tmux 3.2+ (for display-popup)`,
 	DisableFlagsInUseLine: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		cmd.SetOut(os.Stdout)
-		cmd.Println(tmuxConfig)
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), tmuxConfig)
 		return nil
 	},
 }

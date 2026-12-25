@@ -260,6 +260,15 @@ func TestLoadMoreSignalCoalesce(t *testing.T) {
 	}
 }
 
+type findFunc = func(slice any, itemFunc func(int) string, opts ...fzfx.Option) ([]int, error)
+
+func withFindMulti(t *testing.T, fake findFunc) {
+	t.Helper()
+	orig := findMulti
+	findMulti = fake
+	t.Cleanup(func() { findMulti = orig })
+}
+
 func pick(idxs []int, err error) findFunc {
 	return func(_ any, itemFunc func(int) string, _ ...fzfx.Option) ([]int, error) {
 		for _, i := range idxs {
@@ -270,8 +279,6 @@ func pick(idxs []int, err error) findFunc {
 }
 
 func TestListHistory(t *testing.T) {
-	t.Parallel()
-
 	tests := []struct {
 		name    string
 		find    findFunc
@@ -288,28 +295,26 @@ func TestListHistory(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			withFindMulti(t, tt.find)
 			reader := &mockReader{pages: map[int][]storage.ClipboardItem{0: items(1, 2, 3)}, err: tt.readErr}
 
-			got, err := listHistory(reader, ListOptions{Limit: 5, MinSearchMatches: 1}, tt.find)
+			got, err := ListHistory(reader, ListOptions{Limit: 5, MinSearchMatches: 1})
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("listHistory() error = %v, wantErr %v", err, tt.wantErr)
+				t.Fatalf("ListHistory() error = %v, wantErr %v", err, tt.wantErr)
 			}
 			if got != tt.want {
-				t.Fatalf("listHistory() = %q, want %q", got, tt.want)
+				t.Fatalf("ListHistory() = %q, want %q", got, tt.want)
 			}
 		})
 	}
 }
 
 func TestFindItemIdxs_options(t *testing.T) {
-	t.Parallel()
-
 	var gotOpts int
-	countOpts := func(_ any, _ func(int) string, opts ...fzfx.Option) ([]int, error) {
+	withFindMulti(t, func(_ any, _ func(int) string, opts ...fzfx.Option) ([]int, error) {
 		gotOpts = len(opts)
 		return nil, nil
-	}
+	})
 	s := &session{history: items(1)}
 
 	for _, tt := range []struct {
@@ -321,7 +326,7 @@ func TestFindItemIdxs_options(t *testing.T) {
 		{"top, exact, wrap", ListOptions{PromptPosition: config.PromptTop, ExactMatchOnly: true, PreviewLineWrap: true}, 9},
 	} {
 		var done atomic.Bool
-		if _, err := findItemIdxs(s, make(chan struct{}, 1), &done, tt.opts, countOpts); err != nil {
+		if _, err := findItemIdxs(s, make(chan struct{}, 1), &done, tt.opts); err != nil {
 			t.Fatalf("%s: findItemIdxs() failed: %v", tt.name, err)
 		}
 		if gotOpts != tt.want {

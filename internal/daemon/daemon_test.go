@@ -504,3 +504,47 @@ func TestProcessArgs_EmptyCmdline(t *testing.T) {
 		t.Fatalf("processArgs(2) = %q, %v, want nil, nil", args, err)
 	}
 }
+
+func TestAcquire_PidfileNotTruncatable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("relies on Linux refusing to truncate /dev/null")
+	}
+	path, _ := setup(t)
+	if err := os.Symlink(os.DevNull, path); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		lock, err := Acquire()
+		if err == nil {
+			_ = lock.Release()
+			t.Fatal("expected error when the pidfile cannot be truncated")
+		}
+		// a second Acquire fails the same way, so the first one released its lock
+		if errors.Is(err, ErrAlreadyRunning) {
+			t.Fatalf("Acquire() = %v, want the truncate error", err)
+		}
+	}
+}
+
+func TestStop_PidfileNotReadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read any file")
+	}
+	path, _ := setup(t)
+	if err := os.WriteFile(path, nil, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Stop(); err == nil {
+		t.Fatal("expected Stop to report the Status error")
+	}
+}
+
+func TestReadPID_Missing(t *testing.T) {
+	t.Parallel()
+
+	if _, err := readPID(filepath.Join(t.TempDir(), "missing.pid")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("readPID() error = %v, want %v", err, os.ErrNotExist)
+	}
+}

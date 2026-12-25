@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/spf13/viper"
 )
 
 // resetDBPath resets the sync.Once state and sets the XDG env var for DBPath tests.
@@ -26,6 +28,29 @@ func mustDBPath(t *testing.T) string {
 		t.Fatalf("DBPath() failed: %v", err)
 	}
 	return path
+}
+
+// setRunDir points the Linux /run/user root at dir for the test.
+func setRunDir(t *testing.T, dir string) {
+	t.Helper()
+	orig := runDir
+	runDir = dir
+	t.Cleanup(func() { runDir = orig })
+}
+
+// assertDir checks dir exists as a directory with mode perm.
+func assertDir(t *testing.T, dir string, perm os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("expected directory %q to be created: %v", dir, err)
+	}
+	if !info.IsDir() {
+		t.Errorf("expected %q to be a directory", dir)
+	}
+	if info.Mode().Perm() != perm {
+		t.Errorf("expected permissions %o, got %o", perm, info.Mode().Perm())
+	}
 }
 
 func TestDBPath(t *testing.T) {
@@ -64,30 +89,8 @@ func TestDBPath(t *testing.T) {
 			if want := tt.want(root); path != want {
 				t.Errorf("expected path=%q, got %q", want, path)
 			}
-
-			dir := filepath.Dir(path)
-			info, err := os.Stat(dir)
-			if err != nil {
-				t.Fatalf("expected directory %q to be created: %v", dir, err)
-			}
-			if !info.IsDir() {
-				t.Errorf("expected %q to be a directory", dir)
-			}
-			if info.Mode().Perm() != dbConfDirPerm {
-				t.Errorf("expected permissions %o, got %o", dbConfDirPerm, info.Mode().Perm())
-			}
+			assertDir(t, filepath.Dir(path), dbConfDirPerm)
 		})
-	}
-}
-
-func TestDBPath_Idempotent(t *testing.T) {
-	resetDBPath(t, t.TempDir())
-
-	path1 := mustDBPath(t)
-	path2 := mustDBPath(t)
-
-	if path1 != path2 {
-		t.Errorf("DBPath() not idempotent: %q != %q", path1, path2)
 	}
 }
 
@@ -125,9 +128,7 @@ func TestPIDPath(t *testing.T) {
 			t.Skip("linux-only fallback")
 		}
 		resetPIDPath(t, "")
-		orig := runDir
-		runDir = t.TempDir() // no $UID subdir -> falls through to cache dir
-		t.Cleanup(func() { runDir = orig })
+		setRunDir(t, t.TempDir()) // no $UID subdir, so it falls through to the cache dir
 		cache := t.TempDir()
 		t.Setenv("XDG_CACHE_HOME", cache)
 
@@ -135,25 +136,27 @@ func TestPIDPath(t *testing.T) {
 		if want := filepath.Join(cache, dbSubdirName, pidFileName); path != want {
 			t.Errorf("expected path=%q, got %q", want, path)
 		}
-		dir := filepath.Dir(path)
-		info, err := os.Stat(dir)
-		if err != nil {
-			t.Fatalf("expected directory %q to be created: %v", dir, err)
-		}
-		if info.Mode().Perm() != runtimeDirPerm {
-			t.Errorf("expected permissions %o, got %o", runtimeDirPerm, info.Mode().Perm())
-		}
+		assertDir(t, filepath.Dir(path), runtimeDirPerm)
 	})
 }
 
-func TestPIDPath_Idempotent(t *testing.T) {
-	resetPIDPath(t, t.TempDir())
+func TestPaths_Idempotent(t *testing.T) {
+	tests := []struct {
+		name  string
+		reset func(t *testing.T, xdg string)
+		path  func(t *testing.T) string
+	}{
+		{"DBPath", resetDBPath, mustDBPath},
+		{"PIDPath", resetPIDPath, mustPIDPath},
+	}
 
-	path1 := mustPIDPath(t)
-	path2 := mustPIDPath(t)
-
-	if path1 != path2 {
-		t.Errorf("PIDPath() not idempotent: %q != %q", path1, path2)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.reset(t, t.TempDir())
+			if path1, path2 := tt.path(t), tt.path(t); path1 != path2 {
+				t.Errorf("%s() not idempotent: %q != %q", tt.name, path1, path2)
+			}
+		})
 	}
 }
 
@@ -177,9 +180,7 @@ func TestRuntimeDir_fallbacks(t *testing.T) {
 	isolate := func(t *testing.T) (runRoot, cache string) {
 		t.Helper()
 		runRoot = t.TempDir()
-		orig := runDir
-		runDir = runRoot
-		t.Cleanup(func() { runDir = orig })
+		setRunDir(t, runRoot)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 		t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
@@ -226,6 +227,18 @@ func TestRuntimeDir_fallbacks(t *testing.T) {
 		}
 	})
 
+	t.Run("no cache dir uses temp dir", func(t *testing.T) {
+		isolate(t)
+		t.Setenv("HOME", "")
+		t.Setenv("XDG_CACHE_HOME", "")
+		if runtime.GOOS == "darwin" {
+			t.Setenv("TMPDIR", "")
+		}
+		if got, want := runtimeDir(), filepath.Join(os.TempDir(), dbSubdirName+"-"+uid); got != want {
+			t.Fatalf("runtimeDir() = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("darwin uses TMPDIR", func(t *testing.T) {
 		if runtime.GOOS != "darwin" {
 			t.Skip("darwin-only fallback")
@@ -237,4 +250,82 @@ func TestRuntimeDir_fallbacks(t *testing.T) {
 			t.Fatalf("runtimeDir() = %q, want %q", got, tmp)
 		}
 	})
+}
+
+func TestPaths_homeUnset(t *testing.T) {
+	t.Setenv("HOME", "")
+
+	resetDBPath(t, "")
+	if _, err := DBPath(); err == nil {
+		t.Error("DBPath: expected error without HOME and XDG_CONFIG_HOME")
+	}
+
+	t.Setenv(xdgState, "")
+	c := Config{}
+	if err := c.resolvePaths(); err == nil {
+		t.Error("resolvePaths: expected error without HOME and XDG_STATE_HOME")
+	}
+
+	if got := expandHomePath("~/homie.log"); got != "~/homie.log" {
+		t.Errorf("expandHomePath = %q, want the path unchanged", got)
+	}
+}
+
+func TestPaths_dirNotCreatable(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	resetDBPath(t, file)
+	if _, err := DBPath(); err == nil {
+		t.Error("DBPath: expected error when the config dir is under a file")
+	}
+
+	resetPIDPath(t, "")
+	setRunDir(t, t.TempDir())
+	// clear TMPDIR so macOS skips it, and put HOME under the file so the cache dir is uncreatable everywhere
+	t.Setenv("TMPDIR", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("HOME", file)
+	if _, err := PIDPath(); err == nil {
+		t.Error("PIDPath: expected error when the runtime dir is under a file")
+	}
+	if _, err := SocketPath(); err == nil {
+		t.Error("SocketPath: expected the PIDPath error")
+	}
+}
+
+func TestReadConfig(t *testing.T) {
+	tests := []struct {
+		name      string
+		rc        string
+		wantErr   bool
+		wantLimit int
+	}{
+		{"missing file", "", false, DefaultLimit},
+		{"valid file", "limit: 5\n", false, 5},
+		{"invalid yaml", "limit: [\n", true, DefaultLimit},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			if tt.rc != "" {
+				if err := os.WriteFile(filepath.Join(home, confFileName), []byte(tt.rc), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			err := readConfig()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("readConfig() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got := viper.GetInt(Limit); got != tt.wantLimit {
+				t.Errorf("limit = %d, want %d", got, tt.wantLimit)
+			}
+		})
+	}
 }

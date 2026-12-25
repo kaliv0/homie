@@ -107,6 +107,51 @@ func TestConfig_normalize(t *testing.T) {
 	}
 }
 
+func TestConfig_normalize_cleanupInterval(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		before int
+		want   int
+		warns  bool
+	}{
+		{"negative uses default", -3, DefaultCleanupInterval, true},
+		{"zero disables", 0, 0, false},
+		{"valid kept", 24, 24, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := Config{CleanupInterval: tt.before, MinSearchMatches: 1, PreviewWidthPercent: 50}
+			warnings := c.normalize()
+			if c.CleanupInterval != tt.want {
+				t.Errorf("CleanupInterval = %d, want %d", c.CleanupInterval, tt.want)
+			}
+			warned := slices.ContainsFunc(warnings, func(w Warning) bool { return w.Key == CleanupInterval })
+			if warned != tt.warns {
+				t.Errorf("warned = %v, want %v", warned, tt.warns)
+			}
+		})
+	}
+}
+
+func TestParse_cleanupInterval(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, tt := range []struct {
+		name string
+		yaml string
+		want int
+	}{
+		{"default", "", DefaultCleanupInterval},
+		{"explicit", "cleanup_interval: 6\n", 6},
+		{"zero", "cleanup_interval: 0\n", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := Parse(viperFromYAML(t, tt.yaml))
+			if c.CleanupInterval != tt.want {
+				t.Errorf("CleanupInterval = %d, want %d", c.CleanupInterval, tt.want)
+			}
+		})
+	}
+}
+
 func TestConfig_normalize_finder(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -263,109 +308,78 @@ func TestParse(t *testing.T) {
 	tmpDir := t.TempDir()
 	t.Setenv("HOME", tmpDir)
 
+	// parsed is what Parse returns for an empty .homierc, changed by override.
+	parsed := func(override func(c *Config)) Config {
+		c := Config{
+			Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: DefaultTTL, Limit: DefaultLimit,
+			MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
+			PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
+			PreviewLineWrap: DefaultPreviewLineWrap,
+		}
+		if override != nil {
+			override(&c)
+		}
+		return c
+	}
+
 	tests := []struct {
 		name string
 		yaml string
 		want Config
 	}{
-		{
-			name: "defaults from empty viper",
-			want: Config{
-				Keep: DefaultKeep, Threshold: DefaultThreshold, TTL: 0, Limit: DefaultLimit,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-				PreviewLineWrap: DefaultPreviewLineWrap,
-			},
-		},
+		{name: "defaults from empty viper", want: parsed(nil)},
 		{
 			name: "valid config",
 			yaml: "keep: 15\nttl: 7\nlimit: 8\n",
-			want: Config{
-				Keep: 15, TTL: 7, Limit: 8, Threshold: DefaultThreshold,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(func(c *Config) { c.Keep, c.TTL, c.Limit = 15, 7, 8 }),
 		},
 		{
 			name: "limit does not set keep",
 			yaml: "limit: 99\nkeep: 10\n",
-			want: Config{
-				Keep: 10, Limit: 99, Threshold: DefaultThreshold,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(func(c *Config) { c.Keep, c.Limit = 10, 99 }),
 		},
 		{
 			name: "limit alone does not set keep",
 			yaml: "limit: 99\n",
-			want: Config{
-				Keep: DefaultKeep, Limit: 99, Threshold: DefaultThreshold,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(func(c *Config) { c.Limit = 99 }),
 		},
 		{
 			name: "preserves explicit zeros",
 			yaml: "keep: 0\nthreshold: 0\nlimit: 0\n",
-			want: Config{
-				Keep: 0, Threshold: 0, Limit: 0,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(func(c *Config) { c.Keep, c.Threshold, c.Limit = 0, 0, 0 }),
 		},
 		{
 			name: "preserves zero keep only",
 			yaml: "keep: 0\n",
-			want: Config{
-				Keep: 0, Threshold: DefaultThreshold, Limit: DefaultLimit,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(func(c *Config) { c.Keep = 0 }),
 		},
 		{
 			name: "preserves zero threshold only",
 			yaml: "threshold: 0\n",
-			want: Config{
-				Keep: DefaultKeep, Threshold: 0, Limit: DefaultLimit,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(func(c *Config) { c.Threshold = 0 }),
 		},
 		{
 			name: "ignores unknown tool key",
 			yaml: "tool: xclip\n",
-			want: Config{
-				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(nil),
 		},
 		{
 			name: "finder keys",
 			yaml: "min_search_matches: 4\nprompt_position: top\npreview_width_percent: 40\nexact_match_only: true\npreview_line_wrap: true\n",
-			want: Config{
-				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
-				MinSearchMatches: 4, PromptPosition: PromptTop, PreviewWidthPercent: 40,
-				ExactMatchOnly: true, PreviewLineWrap: true,
-			},
+			want: parsed(func(c *Config) {
+				c.MinSearchMatches, c.PromptPosition, c.PreviewWidthPercent = 4, PromptTop, 40
+				c.ExactMatchOnly, c.PreviewLineWrap = true, true
+			}),
 		},
 		{
 			name: "exact match only false",
 			yaml: "exact_match_only: false\n",
-			want: Config{
-				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: false,
-			},
+			want: parsed(func(c *Config) { c.ExactMatchOnly = false }),
 		},
 		{
 			name: "finder clamps from yaml",
 			yaml: "min_search_matches: 0\nprompt_position: SIDE\npreview_width_percent: 0\n",
-			want: Config{
-				Keep: DefaultKeep, Threshold: DefaultThreshold, Limit: DefaultLimit,
-				MinSearchMatches: DefaultMinSearchMatches, PromptPosition: DefaultPromptPosition,
-				PreviewWidthPercent: DefaultPreviewWidthPercent, ExactMatchOnly: true,
-			},
+			want: parsed(nil),
 		},
 	}
 

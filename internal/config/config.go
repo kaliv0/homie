@@ -25,6 +25,7 @@ const (
 	PreviewWidthPercent = "preview_width_percent"
 	ExactMatchOnly      = "exact_match_only"
 	PreviewLineWrap     = "preview_line_wrap"
+	CleanupInterval     = "cleanup_interval"
 )
 
 const (
@@ -83,6 +84,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault(PreviewWidthPercent, DefaultPreviewWidthPercent)
 	v.SetDefault(PreviewLineWrap, DefaultPreviewLineWrap)
 	v.SetDefault(ExactMatchOnly, true)
+	v.SetDefault(CleanupInterval, DefaultCleanupInterval)
 }
 
 var (

@@ -1,5 +1,5 @@
 limit: 20                            # number of retrieved history items per page
-ttl: 7                               # retention period in days
+ttl: 7                               # retention period in days (0 or missing = size-based cleanup)
 #keep: 20                            # rows kept after size-based cleanup
 #threshold: 500                      # cleanup triggers when stored records exceed this
 #log_file: ~/homie.log               # default ~/.local/state/homie/homie.log, /dev/null disables
@@ -8,3 +8,4 @@ ttl: 7                               # retention period in days
 #preview_width_percent: 50           # preview pane width percent (1-99)
 #exact_match_only: true              # contiguous substring match (set false for fuzzy)
 #preview_line_wrap: false            # soft-wrap long preview lines (default truncates with ..)
+#cleanup_interval: 12                # hours between daemon cleanup runs (0 = only at start)

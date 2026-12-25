@@ -15,8 +15,9 @@ const (
 	fileFlags    = stdlog.LstdFlags | stdlog.Lshortfile
 )
 
+const ErrPrefix = "homie: "
+
 const logPrefix = "D'OH: "
-const errPrefix = "homie: "
 const calldepth = 2
 
 // Logger writes to an append-only log file once configured, stderr before that.
@@ -42,7 +43,7 @@ func (l *Logger) Configure(filePath string) {
 	defer l.mu.Unlock()
 
 	if err := l.closeFile(); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "%sclose log file %q: %v\n", errPrefix, l.logPath, err)
+		_, _ = fmt.Fprintf(os.Stderr, "%sclose log file %q: %v\n", ErrPrefix, l.logPath, err)
 	}
 	l.logPath, l.opened = filePath, false
 	l.std = stderrLogger()
@@ -95,7 +96,7 @@ func (l *Logger) openLocked() {
 	l.opened = true
 	f, err := OpenFile(l.logPath)
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "%sopen log file %q: %v\n", errPrefix, l.logPath, err)
+		_, _ = fmt.Fprintf(os.Stderr, "%sopen log file %q: %v\n", ErrPrefix, l.logPath, err)
 		return
 	}
 	l.logFile = f

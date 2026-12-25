@@ -2,12 +2,12 @@ package storage
 
 import (
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -26,10 +26,10 @@ const dbFilePerm = 0o600
 
 // ClipboardItem represents a clipboard entry persisted in the database.
 type ClipboardItem struct {
-	ID        int       `db:"id"`
-	ClipText  string    `db:"clip_text"`
-	TextHash  string    `db:"text_hash"`
-	TimeStamp time.Time `db:"time_stamp"`
+	ID        int    `db:"id"`
+	ClipText  string `db:"clip_text"`
+	TextHash  string `db:"text_hash"`
+	TimeStamp int64  `db:"time_stamp"` // unix nanoseconds
 }
 
 // Repository wraps database access for clipboard items.
@@ -40,16 +40,15 @@ type Repository struct {
 
 // NewRepository opens the SQLite database at dbPath.
 func NewRepository(dbPath string) (*Repository, error) {
-	// create db if not exists
-	db, err := sqlx.Connect("sqlite3", dbPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to database at %q: %w", dbPath, err)
+	// mattn/go-sqlite3 splits the DSN at the first '?', so such a path would corrupt the options.
+	if strings.ContainsRune(dbPath, '?') {
+		return nil, fmt.Errorf("database path %q must not contain '?'", dbPath)
 	}
 
-	// verify connection
-	if err = db.Ping(); err != nil {
-		closeErr := db.Close()
-		return nil, errors.Join(fmt.Errorf("failed to ping database at %q: %w", dbPath, err), closeErr)
+	// create db if not exists
+	db, err := sqlx.Connect("sqlite3", dsn(dbPath))
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to database at %q: %w", dbPath, err)
 	}
 
 	// set SQLite connection pool settings suited for a single-file DB
@@ -58,21 +57,18 @@ func NewRepository(dbPath string) (*Repository, error) {
 	db.SetConnMaxLifetime(connMaxTimespan)
 	db.SetConnMaxIdleTime(connMaxTimespan)
 
-	// set SQLite pragmas
-	pragmas := []string{
-		fmt.Sprintf(`PRAGMA busy_timeout = %d`, dbBusyTimeout.Milliseconds()),
-		fmt.Sprintf(`PRAGMA journal_mode = %s`, journalMode),
-		fmt.Sprintf(`PRAGMA synchronous = %s`, dbSync),
-	}
-
-	for _, pragma := range pragmas {
-		if _, err = db.Exec(pragma); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("failed to set pragma %q: %w", pragma, err)
-		}
-	}
-
 	return &Repository{db, dbPath}, nil
+}
+
+// dsn builds the connection string for dbPath. busy_timeout and synchronous are per-connection
+// settings, so they go in the DSN: the driver then applies them to every connection the pool opens,
+// not only to the first one.
+func dsn(dbPath string) string {
+	params := url.Values{}
+	params.Set("_busy_timeout", strconv.FormatInt(dbBusyTimeout.Milliseconds(), 10))
+	params.Set("_journal_mode", journalMode)
+	params.Set("_synchronous", dbSync)
+	return dbPath + "?" + params.Encode()
 }
 
 // AutoMigrate creates the clipboard_items table if it doesn't exist.
@@ -81,18 +77,15 @@ func (r *Repository) AutoMigrate() error {
 		CREATE TABLE IF NOT EXISTS clipboard_items (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			clip_text TEXT NOT NULL,
-			text_hash TEXT NOT NULL,
-			time_stamp DATETIME NOT NULL
+			text_hash TEXT NOT NULL UNIQUE,
+			time_stamp INTEGER NOT NULL
 		)
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to create clipboard_items table: %w", err)
 	}
 	// Create index on time_stamp for better query performance
-	_, err = r.db.Exec(`
-		CREATE INDEX IF NOT EXISTS idx_time_stamp ON clipboard_items(time_stamp);
-		CREATE INDEX IF NOT EXISTS idx_text_hash ON clipboard_items(text_hash)
-	`)
+	_, err = r.db.Exec(`CREATE INDEX IF NOT EXISTS idx_time_stamp ON clipboard_items(time_stamp)`)
 	if err != nil {
 		return fmt.Errorf("failed to create index idx_time_stamp on clipboard_items: %w", err)
 	}
@@ -115,17 +108,24 @@ func (r *Repository) SetDBFilesPermissions() error {
 	return nil
 }
 
-// Read returns clipboard items ordered by timestamp descending.
-func (r *Repository) Read(offset, limit int) ([]ClipboardItem, error) {
-	var items []ClipboardItem
-	err := r.db.Select(&items, `
+// Read returns the next limit items after the given one, or the newest when after is nil.
+func (r *Repository) Read(after *ClipboardItem, limit int) ([]ClipboardItem, error) {
+	var args []any
+	where := ""
+	if after != nil {
+		where = "WHERE (time_stamp, id) < (?, ?)"
+		args = append(args, after.TimeStamp, after.ID)
+	}
+	query := `
 		SELECT id, clip_text, text_hash, time_stamp
 		FROM clipboard_items
-		ORDER BY time_stamp DESC
-		LIMIT ? OFFSET ?
-	`, limit, offset)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read clipboard items (offset=%d, limit=%d): %w", offset, limit, err)
+		` + where + `
+		ORDER BY time_stamp DESC, id DESC
+		LIMIT ?
+	`
+	var items []ClipboardItem
+	if err := r.db.Select(&items, query, append(args, limit)...); err != nil {
+		return nil, fmt.Errorf("failed to read clipboard items (limit=%d): %w", limit, err)
 	}
 	return items, nil
 }
@@ -133,36 +133,13 @@ func (r *Repository) Read(offset, limit int) ([]ClipboardItem, error) {
 // Write inserts a new clipboard item or updates timestamp if it already exists.
 func (r *Repository) Write(item []byte) error {
 	sum := sha256.Sum256(item)
-	textHash := hex.EncodeToString(sum[:])
-
-	var existingItem ClipboardItem
-	err := r.db.Get(&existingItem, `
-		SELECT id, clip_text, text_hash, time_stamp
-		FROM clipboard_items
-		WHERE text_hash = ?
-	`, textHash)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		_, err = r.db.Exec(`
-			INSERT INTO clipboard_items (clip_text, text_hash, time_stamp)
-			VALUES (?, ?, ?)
-		`, string(item), textHash, time.Now())
-		if err != nil {
-			return fmt.Errorf("failed to insert clipboard item (length=%d): %w", len(item), err)
-		}
-		return nil
-	}
+	_, err := r.db.Exec(`
+		INSERT INTO clipboard_items (clip_text, text_hash, time_stamp)
+		VALUES (?, ?, ?)
+		ON CONFLICT(text_hash) DO UPDATE SET time_stamp = excluded.time_stamp
+	`, string(item), hex.EncodeToString(sum[:]), time.Now().UnixNano())
 	if err != nil {
-		return fmt.Errorf("failed to check for existing clipboard item: %w", err)
-	}
-
-	_, err = r.db.Exec(`
-		UPDATE clipboard_items
-		SET time_stamp = ?
-		WHERE id = ?
-	`, time.Now(), existingItem.ID)
-	if err != nil {
-		return fmt.Errorf("failed to update timestamp for clipboard item (id=%d): %w", existingItem.ID, err)
+		return fmt.Errorf("failed to save clipboard item (length=%d): %w", len(item), err)
 	}
 	return nil
 }
@@ -185,10 +162,11 @@ func (r *Repository) DeleteExcess(deleteCount int) error {
 
 // DeleteOldest removes records older than the given TTL.
 func (r *Repository) DeleteOldest(ttl int) error {
-	_, err := r.db.Exec(`
-		DELETE FROM clipboard_items
-		WHERE time_stamp < datetime('now', concat(?, ' days'), 'localtime')
-	`, "-"+strconv.Itoa(ttl))
+	if ttl <= 0 {
+		return nil
+	}
+	cutoff := time.Now().AddDate(0, 0, -ttl).UnixNano()
+	_, err := r.db.Exec(`DELETE FROM clipboard_items WHERE time_stamp < ?`, cutoff)
 	if err != nil {
 		return fmt.Errorf("failed to delete oldest clipboard items (ttl=%d days): %w", ttl, err)
 	}

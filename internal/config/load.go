@@ -20,9 +20,11 @@ const (
 	DefaultPreviewWidthPercent = 50
 	DefaultPreviewLineWrap     = false
 
-	DefaultTTL       = 0
+	DefaultTTL       = 0 // days
 	DefaultKeep      = 20
 	DefaultThreshold = 500
+
+	DefaultCleanupInterval = 12 // hours
 )
 
 // Config holds resolved homie settings after load and normalize.
@@ -30,13 +32,14 @@ type Config struct {
 	LogFile             string
 	PromptPosition      string
 	Limit               int
-	TTL                 int
+	TTL                 int // days to keep history, 0 disables
 	Keep                int
 	Threshold           int
 	MinSearchMatches    int
 	PreviewWidthPercent int
 	ExactMatchOnly      bool
 	PreviewLineWrap     bool
+	CleanupInterval     int // hours between cleanup runs, 0 disables
 }
 
 // Warning reports a clamped or unusable config value -> Key is the .homierc key it came from.
@@ -72,6 +75,7 @@ func Parse(v *viper.Viper) (*Config, []Warning) {
 		PreviewWidthPercent: v.GetInt(PreviewWidthPercent),
 		ExactMatchOnly:      v.GetBool(ExactMatchOnly),
 		PreviewLineWrap:     v.GetBool(PreviewLineWrap),
+		CleanupInterval:     v.GetInt(CleanupInterval),
 	}
 	return c, c.normalize()
 }
@@ -91,6 +95,7 @@ func (c *Config) normalize() []Warning {
 		{TTL, &c.TTL, DefaultTTL},
 		{Keep, &c.Keep, DefaultKeep},
 		{Threshold, &c.Threshold, DefaultThreshold},
+		{CleanupInterval, &c.CleanupInterval, DefaultCleanupInterval},
 	} {
 		if *n.val < 0 {
 			warn(n.name, "%s %d is negative, using %d", n.name, *n.val, n.def)

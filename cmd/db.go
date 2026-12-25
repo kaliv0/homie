@@ -6,19 +6,15 @@ import (
 	"github.com/kaliv0/homie/internal/storage"
 )
 
-func openDB() (*storage.Repository, error) {
+// openDB opens the database, withSetup also creates the schema and restricts file permissions.
+func openDB(withSetup bool) (*storage.Repository, error) {
 	dbPath, err := config.DBPath()
 	if err != nil {
 		return nil, err
 	}
-	return storage.NewRepository(dbPath)
-}
-
-// openDaemonDB opens the database, creates the schema and restricts file permissions.
-func openDaemonDB() (*storage.Repository, error) {
-	db, err := openDB()
-	if err != nil {
-		return nil, err
+	db, err := storage.NewRepository(dbPath)
+	if err != nil || !withSetup {
+		return db, err
 	}
 	if err := db.AutoMigrate(); err != nil {
 		closeDB(db)

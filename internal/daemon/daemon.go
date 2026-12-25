@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -23,6 +24,8 @@ const (
 	pollInterval      = 100 * time.Millisecond
 	socketDialTimeout = 100 * time.Millisecond
 	daemonTimeout     = 3 * time.Second
+	lockWait          = 50 * time.Millisecond
+	lockPoll          = 5 * time.Millisecond
 	daemonArg         = "run"
 	daemonBase        = "homie"
 )
@@ -39,7 +42,6 @@ var ErrUnsupportedPlatform = fmt.Errorf(
 // Lock holds the pidfile open with an exclusive flock for the daemon lifetime.
 type Lock struct {
 	file *os.File
-	path string
 }
 
 // Acquire opens the pidfile, takes an exclusive lock, and writes the current PID.
@@ -54,8 +56,10 @@ func Acquire() (*Lock, error) {
 		return nil, err
 	}
 
-	// acquire lock
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	// acquire lock, retrying while a Status probe briefly holds it
+	if err = retry(func() error {
+		return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}); err != nil {
 		closeErr := f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, ErrAlreadyRunning
@@ -75,13 +79,14 @@ func Acquire() (*Lock, error) {
 		return nil, errors.Join(err, closeErr)
 	}
 
-	return &Lock{file: f, path: path}, nil
+	return &Lock{file: f}, nil
 }
 
-// Release unlocks the pidfile, closes it, and removes it.
+// Release empties the pidfile, then unlocks and closes it.
 func (l *Lock) Release() error {
+	truncErr := l.file.Truncate(0)
 	_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
-	return errors.Join(l.file.Close(), os.Remove(l.path))
+	return errors.Join(truncErr, l.file.Close())
 }
 
 // Status reports whether a daemon holds the pidfile lock.
@@ -103,10 +108,15 @@ func Status() (bool, int, error) {
 		}
 	}()
 
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	// shared lock: probes don't block each other, but a daemon's exclusive lock blocks them
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			pid, err := readPID(path)
-			if err != nil {
+			// retry: a starting daemon truncates the pidfile before it writes its pid
+			var pid int
+			if err := retry(func() (err error) {
+				pid, err = readPID(path)
+				return err
+			}); err != nil {
 				return false, 0, err
 			}
 			return true, pid, nil
@@ -196,18 +206,50 @@ func waitUntilRunning() error {
 }
 
 func waitUntil(action string, ready func() (bool, error)) error {
-	deadline := time.Now().Add(daemonTimeout)
-	for time.Now().Before(deadline) {
-		ok, err := ready()
-		if err != nil {
-			return err
-		}
-		if ok {
-			return nil
-		}
-		time.Sleep(pollInterval)
+	ok, err := poll(daemonTimeout, pollInterval, ready)
+	if err == nil && !ok {
+		err = fmt.Errorf("timed out waiting for daemon to %s after %s", action, daemonTimeout)
 	}
-	return fmt.Errorf("timed out waiting for daemon to %s after %s", action, daemonTimeout)
+	return err
+}
+
+// retry calls fn until it succeeds or lockWait passes.
+func retry(fn func() error) error {
+	var last error
+	_, _ = poll(lockWait, lockPoll, func() (bool, error) {
+		last = fn()
+		return last == nil, nil
+	})
+	return last
+}
+
+// poll calls fn every interval until it reports done, fails, or budget passes.
+func poll(budget, interval time.Duration, fn func() (bool, error)) (bool, error) {
+	deadline := time.Now().Add(budget)
+	for {
+		done, err := fn()
+		if done || err != nil || !time.Now().Before(deadline) {
+			return done, err
+		}
+		time.Sleep(interval)
+	}
+}
+
+// RunEvery calls fn every interval until ctx is done; interval <= 0 returns at once.
+func RunEvery(ctx context.Context, interval time.Duration, fn func()) {
+	if interval <= 0 {
+		return
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			fn()
+		}
+	}
 }
 
 func readPID(path string) (int, error) {

@@ -3,7 +3,6 @@ package cmd
 import (
 	"cmp"
 	"fmt"
-	"os"
 	"runtime"
 	"runtime/debug"
 
@@ -51,7 +50,7 @@ var rootCmd = &cobra.Command{
 		log.Configure(cfg.LogFile)
 		terminal, logged := config.Route(warnings, cmd == runCmd)
 		for _, w := range terminal {
-			_, _ = fmt.Fprintln(os.Stderr, "homie: "+w.Msg)
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), log.ErrPrefix+w.Msg)
 		}
 		for _, w := range logged {
 			log.Println(w.Msg)

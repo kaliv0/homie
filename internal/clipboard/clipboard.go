@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	gclip "golang.design/x/clipboard"
+	"github.com/kaliv0/go-clipx"
 
 	"github.com/kaliv0/homie/internal/ipc"
 	"github.com/kaliv0/homie/internal/log"
@@ -73,24 +73,24 @@ func (h *HistoryWriter) Err() error {
 
 // sysClipboard is the clipboard a Watcher reads and writes.
 type sysClipboard interface {
-	Read(ctx context.Context, f gclip.Format) ([]byte, error)
-	Write(ctx context.Context, f gclip.Format, b []byte) (<-chan struct{}, error)
+	Read(ctx context.Context, f clipx.Format) ([]byte, error)
+	Write(ctx context.Context, f clipx.Format, b []byte) (<-chan struct{}, error)
 	Sensitive(ctx context.Context) (bool, error)
 }
 
 // osClipboard is the real system clipboard.
 type osClipboard struct{}
 
-func (osClipboard) Read(ctx context.Context, f gclip.Format) ([]byte, error) {
-	return gclip.Read(ctx, f)
+func (osClipboard) Read(ctx context.Context, f clipx.Format) ([]byte, error) {
+	return clipx.Read(ctx, f)
 }
 
-func (osClipboard) Write(ctx context.Context, f gclip.Format, b []byte) (<-chan struct{}, error) {
-	return gclip.Write(ctx, f, b)
+func (osClipboard) Write(ctx context.Context, f clipx.Format, b []byte) (<-chan struct{}, error) {
+	return clipx.Write(ctx, f, b)
 }
 
 func (osClipboard) Sensitive(ctx context.Context) (bool, error) {
-	return gclip.Sensitive(ctx)
+	return clipx.Sensitive(ctx)
 }
 
 // Watcher polls the clipboard for text changes.
@@ -109,8 +109,8 @@ func (w *Watcher) clip() sysClipboard {
 }
 
 // Watch polls the clipboard until ctx is done.
-func (w *Watcher) Watch(ctx context.Context) <-chan gclip.Data {
-	out := make(chan gclip.Data, 4) // buffer -> clipboard polling continues during a slow save
+func (w *Watcher) Watch(ctx context.Context) <-chan clipx.Data {
+	out := make(chan clipx.Data, 4) // buffer -> clipboard polling continues during a slow save
 	go func() {
 		defer close(out)
 		t := time.NewTicker(watchPoll)
@@ -133,7 +133,7 @@ func (w *Watcher) Watch(ctx context.Context) <-chan gclip.Data {
 				}
 
 				select {
-				case out <- gclip.Data{Format: gclip.FmtText, Bytes: b, Sensitive: secret}:
+				case out <- clipx.Data{Format: clipx.FmtText, Bytes: b, Sensitive: secret}:
 				case <-ctx.Done():
 					return
 				}
@@ -150,7 +150,7 @@ func (w *Watcher) poll(ctx context.Context) ([]byte, bool) {
 	defer cancel()
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	b, err := w.clip().Read(ctx, gclip.FmtText)
+	b, err := w.clip().Read(ctx, clipx.FmtText)
 	if err != nil || len(bytes.TrimSpace(b)) == 0 || bytes.Equal(b, w.last) {
 		return nil, false
 	}
@@ -162,7 +162,7 @@ func (w *Watcher) poll(ctx context.Context) ([]byte, bool) {
 func (w *Watcher) Publish(text []byte) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if _, err := w.clip().Write(context.Background(), gclip.FmtText, text); err != nil {
+	if _, err := w.clip().Write(context.Background(), clipx.FmtText, text); err != nil {
 		return fmt.Errorf("failed to write to clipboard: %w", err)
 	}
 	w.last = text
@@ -207,7 +207,7 @@ func RunDaemon(ctx context.Context, w *Watcher, history Writer, ln net.Listener,
 }
 
 // TrackClipboard watches for clipboard text changes and persists them.
-func TrackClipboard(ctx context.Context, w Writer, changes <-chan gclip.Data) error {
+func TrackClipboard(ctx context.Context, w Writer, changes <-chan clipx.Data) error {
 	for {
 		select {
 		case item, ok := <-changes:

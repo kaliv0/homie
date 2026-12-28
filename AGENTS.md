@@ -12,6 +12,7 @@ For maintainer-local repo workflow, see `AGENTS.dev.md` when present.
 | Docs | [README.md](README.md), [docs/](docs/), [pkg.go.dev](https://pkg.go.dev/github.com/kaliv0/homie) |
 | Config example | [examples/.homierc](examples/.homierc) |
 | Fuzzy UI | [go-fzfx](https://github.com/kaliv0/go-fzfx) |
+| Clipboard library | [go-clipx](https://github.com/kaliv0/go-clipx) |
 
 Homie is a terminal clipboard manager. A daemon watches the system clipboard and stores text in SQLite. `homie history` opens an in-process fuzzy finder over that history.
 

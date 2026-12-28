@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kaliv0/go-clipx"
 	"github.com/spf13/cobra"
-	gclip "golang.design/x/clipboard"
 
 	"github.com/kaliv0/homie/assets/ascii"
 	"github.com/kaliv0/homie/internal/clipboard"
@@ -124,7 +124,7 @@ func runProcess(cfg *config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := gclip.Init(); err != nil {
+	if err := clipx.Init(); err != nil {
 		return fmt.Errorf("failed to initialize clipboard: %w", err)
 	}
 

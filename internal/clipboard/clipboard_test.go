@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	gclip "golang.design/x/clipboard"
+	"github.com/kaliv0/go-clipx"
 
 	"github.com/kaliv0/homie/internal/ipc"
 )
@@ -33,8 +33,8 @@ func (m *mockWriter) Write(item []byte) error {
 	return nil
 }
 
-func text(s string) gclip.Data {
-	return gclip.Data{Format: gclip.FmtText, Bytes: []byte(s)}
+func text(s string) clipx.Data {
+	return clipx.Data{Format: clipx.FmtText, Bytes: []byte(s)}
 }
 
 // waitDone returns the error sent on done, failing the test if nothing arrives in time.
@@ -89,35 +89,35 @@ func TestTrackClipboard(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		in        []gclip.Data
+		in        []clipx.Data
 		failOn    int
 		want      []string
 		wantErr   bool
 		wantCalls int
 	}{
-		{name: "receives items", in: []gclip.Data{text("item1"), text("item2"), text("item3")},
+		{name: "receives items", in: []clipx.Data{text("item1"), text("item2"), text("item3")},
 			want: []string{"item1", "item2", "item3"}, wantCalls: 3},
 		{name: "no items", wantCalls: 0},
-		{name: "skips nil", in: []gclip.Data{{Format: gclip.FmtText}}, wantCalls: 0},
-		{name: "skips empty", in: []gclip.Data{text("")}, wantCalls: 0},
-		{name: "skips spaces", in: []gclip.Data{text("   ")}, wantCalls: 0},
-		{name: "skips sensitive", in: []gclip.Data{{Format: gclip.FmtText, Bytes: []byte("secret"), Sensitive: true}},
+		{name: "skips nil", in: []clipx.Data{{Format: clipx.FmtText}}, wantCalls: 0},
+		{name: "skips empty", in: []clipx.Data{text("")}, wantCalls: 0},
+		{name: "skips spaces", in: []clipx.Data{text("   ")}, wantCalls: 0},
+		{name: "skips sensitive", in: []clipx.Data{{Format: clipx.FmtText, Bytes: []byte("secret"), Sensitive: true}},
 			wantCalls: 0},
-		{name: "skips tabs and newlines", in: []gclip.Data{text("\t\n\r ")}, wantCalls: 0},
-		{name: "keeps whitespace padded content", in: []gclip.Data{text("  hello  ")},
+		{name: "skips tabs and newlines", in: []clipx.Data{text("\t\n\r ")}, wantCalls: 0},
+		{name: "keeps whitespace padded content", in: []clipx.Data{text("  hello  ")},
 			want: []string{"  hello  "}, wantCalls: 1},
-		{name: "empty item skipped continues", in: []gclip.Data{text("first"), text("  "), text("after-empty")},
+		{name: "empty item skipped continues", in: []clipx.Data{text("first"), text("  "), text("after-empty")},
 			want: []string{"first", "after-empty"}, wantCalls: 2},
-		{name: "write error", in: []gclip.Data{text("data")}, failOn: 1,
+		{name: "write error", in: []clipx.Data{text("data")}, failOn: 1,
 			wantErr: true, wantCalls: 1},
-		{name: "write error on second item", in: []gclip.Data{text("first"), text("second"), text("third")}, failOn: 2,
+		{name: "write error on second item", in: []clipx.Data{text("first"), text("second"), text("third")}, failOn: 2,
 			want: []string{"first"}, wantErr: true, wantCalls: 2},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			ch := make(chan gclip.Data, len(tt.in))
+			ch := make(chan clipx.Data, len(tt.in))
 			for _, item := range tt.in {
 				ch <- item
 			}
@@ -162,7 +162,7 @@ func TestTrackClipboard_Stops(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			ch := make(chan gclip.Data)
+			ch := make(chan clipx.Data)
 			writer := &mockWriter{}
 
 			done := make(chan error, 1)
@@ -228,14 +228,14 @@ type fakeClipboard struct {
 	reads        int
 }
 
-func (f *fakeClipboard) Read(context.Context, gclip.Format) ([]byte, error) {
+func (f *fakeClipboard) Read(context.Context, clipx.Format) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
 	return slices.Clone(f.text), f.readErr
 }
 
-func (f *fakeClipboard) Write(_ context.Context, _ gclip.Format, b []byte) (<-chan struct{}, error) {
+func (f *fakeClipboard) Write(_ context.Context, _ clipx.Format, b []byte) (<-chan struct{}, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.writeErr != nil {

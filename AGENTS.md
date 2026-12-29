@@ -9,6 +9,7 @@ For maintainer-local repo workflow, see `AGENTS.dev.md` when present.
 |--|--|
 | Module | `github.com/kaliv0/homie` |
 | Install | `go install github.com/kaliv0/homie@latest` |
+| Architecture | [ARCHITECTURE.md](ARCHITECTURE.md): main flows, packages, design rules, limits |
 | Docs | [README.md](README.md), [docs/](docs/), [pkg.go.dev](https://pkg.go.dev/github.com/kaliv0/homie) |
 | Config example | [examples/.homierc](examples/.homierc) |
 | Fuzzy UI | [go-fzfx](https://github.com/kaliv0/go-fzfx) |
@@ -86,6 +87,7 @@ Cleanup on daemon start and every `cleanup_interval` hours: if `ttl > 0`, drop r
 | `main.go` | Entrypoint -> `cmd.Execute()` |
 | `cmd/` | Cobra commands; wires config to packages |
 | `internal/clipboard` | Watch clipboard changes; write selection |
+| `internal/ipc` | Unix socket protocol between commands and daemon |
 | `internal/config` | Load `.homierc`, resolve DB/PID/log paths |
 | `internal/daemon` | Pidfile flock, spawn/stop/status, OS helpers |
 | `internal/finder` | Paginated history + go-fzfx session |
@@ -130,8 +132,9 @@ Package-scoped iteration: `go test ./internal/storage/`.
 
 1. Confirm the task is Linux/macOS clipboard or CLI integration.
 2. Map the change to a package above (`daemon`, `storage`, `finder`, `cmd`, …).
-3. Check [docs/](docs/) and [examples/.homierc](examples/.homierc) before inventing flags or config keys.
-4. Prefer existing patterns in the target package over new abstractions.
-5. Run `go test` for touched packages; use `make all` before a broad handoff.
+3. Read the matching section of [ARCHITECTURE.md](ARCHITECTURE.md), and always its [Design rules](ARCHITECTURE.md#10-design-rules).
+4. Check [docs/](docs/) and [examples/.homierc](examples/.homierc) before inventing flags or config keys.
+5. Prefer existing patterns in the target package over new abstractions.
+6. Run `go test` for touched packages; use `make all` before a broad handoff.
 
 When unsure, prefer [README.md](README.md) and `docs/` over guessing command or config behavior.

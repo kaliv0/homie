@@ -139,17 +139,29 @@ func TestTrackClipboard(t *testing.T) {
 	}
 }
 
+func TestTrackClipboard_WatchClosedByShutdown(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	changes := make(chan clipx.Data)
+	close(changes)
+	for range 100 { // select picks either ready case at random
+		if err := TrackClipboard(ctx, &mockWriter{}, &lastPick{}, changes); err != nil {
+			t.Fatalf("TrackClipboard() = %v, want nil", err)
+		}
+	}
+}
+
 func TestTrackClipboard_Stops(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name      string
 		send      []string
-		closeCh   bool // close the channel after cancelling ctx
 		wantItems int
 	}{
 		{name: "context cancellation"},
-		{name: "channel close after cancel", closeCh: true},
 		{name: "context cancel during items", send: []string{"before-cancel"}, wantItems: 1},
 	}
 
@@ -168,9 +180,6 @@ func TestTrackClipboard_Stops(t *testing.T) {
 				ch <- text(s)
 			}
 			cancel()
-			if tt.closeCh {
-				close(ch)
-			}
 			if err := waitDone(t, done); err != nil {
 				t.Fatalf("TrackClipboard() = %v, want nil", err)
 			}

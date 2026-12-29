@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -538,7 +539,13 @@ func TestWriteSelection(t *testing.T) {
 
 func startDaemon(t *testing.T, ctx context.Context, fc *fakeClipboard, history Writer) (string, <-chan error) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "homie.sock")
+	// t.TempDir contains the test name, which can make the socket path too long on macOS
+	dir, err := os.MkdirTemp("", "homie-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := filepath.Join(dir, "homie.sock")
 	ln, err := ipc.Listen(path)
 	if err != nil {
 		t.Fatalf("Listen() failed: %v", err)

@@ -140,7 +140,7 @@ func runProcess(cfg *config.Config) error {
 
 	var wg sync.WaitGroup
 	wg.Go(func() { housekeep(ctx, db, cfg, time.Duration(cfg.CleanupInterval)*time.Hour) })
-	err = clipboard.RunDaemon(ctx, &clipboard.Watcher{}, db, ln, sockPath)
+	err = clipboard.RunDaemon(ctx, clipboard.OsClipboard{}, db, ln, sockPath)
 	// cancel ctx so housekeeping exits even when RunDaemon returned on its own
 	stop()
 	wg.Wait()

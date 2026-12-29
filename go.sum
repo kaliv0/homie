@@ -27,8 +27,8 @@ github.com/inconshreveable/mousetrap v1.1.0 h1:wN+x4NVGpMsO7ErUn/mUI3vEoE6Jt13X2
 github.com/inconshreveable/mousetrap v1.1.0/go.mod h1:vpF70FUmC8bwa3OWnCshd2FqLfsEA9PFc4w1p2J65bw=
 github.com/jmoiron/sqlx v1.4.0 h1:1PLqN7S1UYp5t4SrVVnt4nUVNemrDAtxlulVe+Qgm3o=
 github.com/jmoiron/sqlx v1.4.0/go.mod h1:ZrZ7UsYB/weZdl2Bxg6jCRO9c3YHl8r3ahlKmRT4JLY=
-github.com/kaliv0/go-clipx v0.1.1-0.20261229110315-fefa6d80c3a1 h1:WnMgNImmMN+fFaNUHnWQACquOYU/1Dx64x+1x36wnC8=
-github.com/kaliv0/go-clipx v0.1.1-0.20261229110315-fefa6d80c3a1/go.mod h1:DCjYgMw10PTRQG5tVo2nClY1Q5pr050rb4+GKe6oLpY=
+github.com/kaliv0/go-clipx v0.2.0 h1:diEKEmEi3pVWFbveFZjY5OzSqp8iEWz73w1z2XeCBhw=
+github.com/kaliv0/go-clipx v0.2.0/go.mod h1:DCjYgMw10PTRQG5tVo2nClY1Q5pr050rb4+GKe6oLpY=
 github.com/kaliv0/go-fzfx v1.3.1 h1:pYhwWfqVs6dg0Z0O6FmzMIKJ9VywizEJUmTnQKogVJs=
 github.com/kaliv0/go-fzfx v1.3.1/go.mod h1:LkFHW5JtS/kFaC1L1GTeQO+gHA/SDYdFe81kscKFImI=
 github.com/kr/pretty v0.3.1 h1:flRD4NNwYAUpkphVc1HcthR4KEIFJ65n8Mw5qdRn3LE=

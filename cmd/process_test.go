@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/kaliv0/homie/internal/config"
 	"github.com/kaliv0/homie/internal/daemon"
 	"github.com/kaliv0/homie/internal/ipc"
+	"github.com/kaliv0/homie/internal/log"
 	"github.com/kaliv0/homie/internal/storage"
 )
 
@@ -65,6 +68,35 @@ func TestDaemonLifecycle(t *testing.T) {
 	mustExecute(t, "stop")
 	if out := mustExecute(t, "status"); out != "not running\n" {
 		t.Fatalf("status after stop = %q", out)
+	}
+}
+
+// TestFailure_Stdout runs the real CLI with stderr on the log file, as daemon.Start does.
+func TestFailure_Stdout(t *testing.T) {
+	lock, err := daemon.Acquire() // makes run fail, and history has no socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Release() })
+	logFile, err := log.OpenFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "homie", "homie.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logFile.Close() })
+
+	for arg, want := range map[string]string{
+		"run":     daemon.ErrAlreadyRunning.Error() + "\n",
+		"history": "",
+	} {
+		t.Run(arg, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], arg)
+			cmd.Env = append(os.Environ(), cliEnv+"=1")
+			cmd.Stderr = logFile
+			out, err := cmd.Output()
+			if err == nil || string(out) != want {
+				t.Errorf("stdout = %q, err = %v, want %q and a failure", out, err, want)
+			}
+		})
 	}
 }
 

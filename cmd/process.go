@@ -53,8 +53,12 @@ var (
 	runCmd = &cobra.Command{
 		Use:    "run",
 		Hidden: true,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			return runProcess(cfg)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			err := runProcess(cfg)
+			if err != nil {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), err) // daemon.Start reads it
+			}
+			return err
 		},
 	}
 

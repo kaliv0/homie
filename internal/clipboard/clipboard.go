@@ -119,7 +119,7 @@ func HandleSelection(clip Clipboard, history Writer, last *lastPick) ipc.Handle 
 		last.mu.Lock()
 		defer last.mu.Unlock()
 		if _, err := clip.Write(context.Background(), clipx.FmtText, payload); err != nil {
-			return fmt.Errorf("failed to write to clipboard: %w", err)
+			return err
 		}
 		err := history.Write(payload)
 		// set after the save, so that a slow write does not use up the lifetime

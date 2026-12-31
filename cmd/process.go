@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kaliv0/go-clipx"
 	"github.com/spf13/cobra"
-	gclip "golang.design/x/clipboard"
 
 	"github.com/kaliv0/homie/assets/ascii"
 	"github.com/kaliv0/homie/internal/clipboard"
@@ -53,8 +53,12 @@ var (
 	runCmd = &cobra.Command{
 		Use:    "run",
 		Hidden: true,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			return runProcess(cfg)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			err := runProcess(cfg)
+			if err != nil {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), err) // daemon.Start reads it
+			}
+			return err
 		},
 	}
 
@@ -124,7 +128,7 @@ func runProcess(cfg *config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := gclip.Init(); err != nil {
+	if err := clipx.Init(); err != nil {
 		return fmt.Errorf("failed to initialize clipboard: %w", err)
 	}
 
@@ -140,7 +144,7 @@ func runProcess(cfg *config.Config) error {
 
 	var wg sync.WaitGroup
 	wg.Go(func() { housekeep(ctx, db, cfg, time.Duration(cfg.CleanupInterval)*time.Hour) })
-	err = clipboard.RunDaemon(ctx, &clipboard.Watcher{}, db, ln, sockPath)
+	err = clipboard.RunDaemon(ctx, clipboard.OsClipboard{}, db, ln, sockPath)
 	// cancel ctx so housekeeping exits even when RunDaemon returned on its own
 	stop()
 	wg.Wait()

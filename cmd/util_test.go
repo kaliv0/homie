@@ -21,12 +21,18 @@ import (
 )
 
 const (
+	cliEnv        = "HOMIE_TEST_CLI"
 	fakeDaemonEnv = "HOMIE_TEST_DAEMON"
 	sinkEnv       = "HOMIE_TEST_SINK"
 )
 
 // TestMain pins homie's paths and puts a "homie" symlink to this binary on PATH, so "homie start" runs runFakeDaemon.
+// With cliEnv set it runs the real CLI instead.
 func TestMain(m *testing.M) {
+	if os.Getenv(cliEnv) == "1" {
+		Execute()
+		os.Exit(0)
+	}
 	if os.Getenv(fakeDaemonEnv) == "1" {
 		os.Exit(runFakeDaemon())
 	}

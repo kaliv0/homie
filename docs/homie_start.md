@@ -11,6 +11,7 @@ homie start
 
 - `No daemon running`: starts the background daemon.
 - `Daemon already running`: exits successfully without output.
+- `Daemon exits right away`: exits 1 with `daemon exited (<status>): <error> (see <log path>)`, for example when no display is available.
 - `Daemon not ready within 3s`: exits 1 with `timed out waiting for daemon to start after 3s (see <log path>)`.
 
 The daemon coordinates via a pidfile (default `$XDG_RUNTIME_DIR/homie.pid`, with fallbacks — see `homie status`).

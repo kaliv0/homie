@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -26,6 +27,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(helperEnv) == "1" {
 		os.Exit(runHelperDaemon())
 	}
+	if os.Getenv(failEnv) == "1" {
+		fmt.Println("boom\nsecond line")
+		os.Exit(1)
+	}
 	dir, err := os.MkdirTemp("", "homie-daemon-test-")
 	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
@@ -37,7 +42,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-const helperEnv = "HOMIE_TEST_DAEMON"
+const (
+	helperEnv = "HOMIE_TEST_DAEMON"
+	failEnv   = "HOMIE_TEST_DAEMON_FAIL"
+)
 
 // runHelperDaemon stands in for "homie run" when the test binary is run via Start.
 func runHelperDaemon() int {
@@ -319,8 +327,67 @@ func TestStart_errors(t *testing.T) {
 	if err := Start("", filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("missing binary: expected error, got nil")
 	}
-	if err := Start("", "true"); err == nil {
-		t.Error("binary that never becomes ready: expected timeout, got nil")
+	if err := Start("", "true"); err == nil || err.Error() != "daemon exited (exit status 0)" {
+		t.Errorf("binary that exits without an error: got %v, want its exit status", err)
+	}
+	if err := Start("", "sleep", "4"); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Errorf("binary that hangs: got %v, want a timeout", err)
+	}
+}
+
+func TestStart_ReturnsDaemonError(t *testing.T) {
+	setup(t)
+	t.Setenv(failEnv, "1")
+
+	begin := time.Now()
+	err := Start("", os.Args[0])
+	if want := "daemon exited (exit status 1): boom\nsecond line"; err == nil || err.Error() != want {
+		t.Errorf("Start() = %v, want %q", err, want)
+	}
+	if took := time.Since(begin); took > daemonTimeout/2 {
+		t.Errorf("Start() took %s, want it to return once the daemon exits", took)
+	}
+}
+
+// TestStart_OtherDaemon covers a spawned daemon that exits because another one holds the lock.
+func TestStart_OtherDaemon(t *testing.T) {
+	tests := []struct {
+		name        string
+		listenAfter time.Duration
+	}{
+		{"running", 0},
+		{"still starting", 700 * time.Millisecond}, // long enough for the spawned one to exit first
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, sockPath := setup(t)
+			t.Setenv(helperEnv, "1")
+			lock, err := Acquire()
+			if err != nil {
+				t.Fatalf("Acquire() failed: %v", err)
+			}
+			t.Cleanup(func() { _ = lock.Release() })
+			begin := time.Now()
+			listening := make(chan error, 1)
+			time.AfterFunc(tt.listenAfter, func() {
+				ln, err := net.Listen("unix", sockPath)
+				if err == nil {
+					t.Cleanup(func() { _ = ln.Close() })
+				}
+				listening <- err
+			})
+
+			if err := Start("", os.Args[0], "homie", "run"); err != nil {
+				t.Errorf("Start() = %v, want success once the other daemon is ready", err)
+			}
+			if took := time.Since(begin); took < tt.listenAfter {
+				t.Errorf("Start() returned after %s, before the other daemon was ready", took)
+			}
+			if err := <-listening; err != nil {
+				t.Fatalf("Listen() failed: %v", err)
+			}
+		})
 	}
 }
 

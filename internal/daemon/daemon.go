@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -32,6 +33,9 @@ const (
 
 // ErrAlreadyRunning is returned when another daemon holds the pidfile lock.
 var ErrAlreadyRunning = errors.New("daemon already running")
+
+// errExited is returned when the spawned daemon exits and no other daemon runs.
+var errExited = errors.New("daemon exited")
 
 // ErrUnsupportedPlatform is returned when Homie runs on an unsupported OS.
 var ErrUnsupportedPlatform = fmt.Errorf(
@@ -165,26 +169,44 @@ func Stop() error {
 }
 
 // Start spawns binary args in a new session and waits until the daemon is ready.
-// The daemon's stdout and stderr go to logPath -> panics and crash traces land in the log.
+// The daemon's stderr goes to logPath, so panics and crash traces land in the log.
+// Its stdout carries the fatal error, which Start returns when the daemon exits early.
 func Start(logPath, binary string, args ...string) error {
 	cmd := exec.Command(binary, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	// a pipe would break once Start returns, and an unlinked file leaves nothing behind.
+	// NB: the daemon must write only its final error here, as nobody sees the rest
+	out, err := os.CreateTemp("", "homie-start-")
+	if err == nil {
+		defer func() { _ = out.Close() }()
+		_ = os.Remove(out.Name())
+		cmd.Stdout = out
+	}
 	if logPath != "" {
 		// O_APPEND keeps this fd valid when the daemon trims the log
 		if f, err := log.OpenFile(logPath); err == nil {
 			defer func() { _ = f.Close() }()
-			cmd.Stdout, cmd.Stderr = f, f
+			cmd.Stderr = f
 		}
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start daemon process (command=%q %v): %w", binary, args, err)
 	}
-	defer func() {
-		if err := cmd.Process.Release(); err != nil {
-			log.Printf("failed to release daemon process: %v\n", err)
-		}
+	exited := make(chan struct{})
+	go func() {
+		_ = cmd.Wait() // the status is read from ProcessState
+		close(exited)
 	}()
-	return log.WithPath(waitUntilRunning())
+
+	err = waitUntilRunning(exited)
+	if errors.Is(err, errExited) {
+		err = fmt.Errorf("%w (%s)", err, cmd.ProcessState)
+		_, _ = out.Seek(0, io.SeekStart)
+		if msg, _ := io.ReadAll(out); len(msg) > 0 {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(msg)))
+		}
+	}
+	return log.WithPath(err)
 }
 
 func waitUntilStopped() error {
@@ -194,10 +216,20 @@ func waitUntilStopped() error {
 	})
 }
 
-func waitUntilRunning() error {
+// waitUntilRunning waits for any ready daemon and returns errExited when exited is closed and no other daemon runs.
+func waitUntilRunning(exited <-chan struct{}) error {
 	// Need the socket too: pidfile is locked before Listen.
 	return waitUntil("start", func() (bool, error) {
+		gone := false
+		select {
+		case <-exited: // checked before Status, so a daemon that just exited is not taken for a running one
+			gone = true
+		default:
+		}
 		running, _, err := Status()
+		if err == nil && !running && gone {
+			err = errExited
+		}
 		if err != nil || !running {
 			return false, err
 		}

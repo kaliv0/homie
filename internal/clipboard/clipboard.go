@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/kaliv0/go-clipx"
@@ -19,11 +18,8 @@ import (
 // startupTimeout limits all queries of saveCurrent together, as each of them can block a pick.
 const startupTimeout = time.Second
 
-// maxSaveFailures is how many saves in a row may fail before HistoryWriter gives up.
+// maxSaveFailures is how many saves in a row may fail before TrackClipboard gives up.
 const maxSaveFailures = 5
-
-// lastPickTTL is how long a report from Watch can still be taken for our own pick.
-const lastPickTTL = 5 * time.Second
 
 // errWatchEnded means the watch stopped on its own, for example because it could not connect.
 var errWatchEnded = errors.New("clipboard watch ended unexpectedly")
@@ -31,47 +27,6 @@ var errWatchEnded = errors.New("clipboard watch ended unexpectedly")
 // Writer persists clipboard content.
 type Writer interface {
 	Write(item []byte) error
-}
-
-// HistoryWriter persists history best-effort: failures are logged, not returned.
-// After maxSaveFailures in a row it calls giveUp.
-type HistoryWriter struct {
-	w      Writer
-	giveUp func()
-	fails  atomic.Int32
-
-	mu  sync.Mutex
-	err error // set once when giving up
-}
-
-// NewHistoryWriter wraps w. giveUp must be safe to call more than once.
-func NewHistoryWriter(w Writer, giveUp func()) *HistoryWriter {
-	return &HistoryWriter{w: w, giveUp: giveUp}
-}
-
-// Write saves item and always returns nil.
-func (h *HistoryWriter) Write(item []byte) error {
-	if err := h.w.Write(item); err != nil {
-		log.Println(err)
-		if h.fails.Add(1) >= maxSaveFailures {
-			h.mu.Lock()
-			if h.err == nil {
-				h.err = fmt.Errorf("giving up: history saves keep failing: %w", err)
-			}
-			h.mu.Unlock()
-			h.giveUp()
-		}
-		return nil
-	}
-	h.fails.Store(0)
-	return nil
-}
-
-// Err is the reason HistoryWriter gave up, or nil.
-func (h *HistoryWriter) Err() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.err
 }
 
 // Clipboard is the clipboard the daemon watches and writes.
@@ -101,29 +56,13 @@ func (OsClipboard) Watch(ctx context.Context, f clipx.Format) <-chan clipx.Data 
 	return clipx.Watch(ctx, f)
 }
 
-// lastPick is the last text homie put on the clipboard itself. Watch reports it like any other copy.
-// mu also covers the history saves. It is never held while reading the clipboard, as that can hang.
-type lastPick struct {
-	mu   sync.Mutex
-	text []byte
-	at   time.Time
-}
-
-// HandleSelection puts non-blank text from the CLI on the clipboard, saves it to history
-// and remembers it in last.
-func HandleSelection(clip Clipboard, history Writer, last *lastPick) ipc.Handle {
+// HandleSelection puts non-blank text from the CLI on the clipboard.
+func HandleSelection(clip Clipboard) ipc.Handle {
 	return func(payload []byte) error {
 		if len(bytes.TrimSpace(payload)) == 0 {
 			return nil
 		}
-		last.mu.Lock()
-		defer last.mu.Unlock()
-		if _, err := clip.Write(context.Background(), clipx.FmtText, payload); err != nil {
-			return err
-		}
-		err := history.Write(payload)
-		// set after the save, so that a slow write does not use up the lifetime
-		last.text, last.at = payload, time.Now()
+		_, err := clip.Write(context.Background(), clipx.FmtText, payload)
 		return err
 	}
 }
@@ -133,32 +72,27 @@ func HandleSelection(clip Clipboard, history Writer, last *lastPick) ipc.Handle 
 func RunDaemon(ctx context.Context, clip Clipboard, history Writer, ln net.Listener, sockPath string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	writer := NewHistoryWriter(history, cancel)
 
-	var last lastPick
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		if err := ipc.Serve(ctx, ln, sockPath, HandleSelection(clip, writer, &last)); err != nil {
+		if err := ipc.Serve(ctx, ln, sockPath, HandleSelection(clip)); err != nil {
 			log.Println(err)
 		}
 	})
 
 	// can take seconds if the clipboard owner hangs, so picks are served before it
 	changes := clip.Watch(ctx, clipx.FmtText)
-	saveCurrent(ctx, clip, writer, &last)
-	err := TrackClipboard(ctx, writer, &last, changes)
+	saveCurrent(ctx, clip, history)
+	err := TrackClipboard(ctx, history, changes)
 	// cancel ctx so ipc.Serve exits even when TrackClipboard returned on its own
 	cancel()
 	wg.Wait()
-	if err == nil {
-		err = writer.Err() // non-zero exit when saves kept failing
-	}
 	return err
 }
 
 // saveCurrent saves the text already on the clipboard, which Watch does not report.
 // Any failure skips it.
-func saveCurrent(ctx context.Context, clip Clipboard, w *HistoryWriter, last *lastPick) {
+func saveCurrent(ctx context.Context, clip Clipboard, w Writer) {
 	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 	b, err := clip.Read(ctx, clipx.FmtText)
@@ -172,13 +106,14 @@ func saveCurrent(ctx context.Context, clip Clipboard, w *HistoryWriter, last *la
 	if again, err := clip.Read(ctx, clipx.FmtText); err != nil || !bytes.Equal(again, b) {
 		return
 	}
-	// clears last, so that a pick made since the read is saved again, above b
-	_ = saveChange(w, last, clipx.Data{Bytes: b}) // always nil
+	if err := w.Write(b); err != nil {
+		log.Println(err)
+	}
 }
 
-// TrackClipboard persists clipboard text changes until ctx is done.
-// It fails if changes is closed before that.
-func TrackClipboard(ctx context.Context, w Writer, last *lastPick, changes <-chan clipx.Data) error {
+// TrackClipboard saves reported text, unless it is sensitive or blank, until ctx is done.
+func TrackClipboard(ctx context.Context, w Writer, changes <-chan clipx.Data) error {
+	fails := 0
 	for {
 		select {
 		case item, ok := <-changes:
@@ -188,30 +123,24 @@ func TrackClipboard(ctx context.Context, w Writer, last *lastPick, changes <-cha
 				}
 				return errWatchEnded
 			}
-			// HistoryWriter always returns nil -> kept for other Writers.
-			if err := saveChange(w, last, item); err != nil {
-				return err
+			if item.Sensitive || len(bytes.TrimSpace(item.Bytes)) == 0 {
+				continue
 			}
+			if err := w.Write(item.Bytes); err != nil {
+				log.Println(err)
+				if fails++; fails >= maxSaveFailures {
+					return fmt.Errorf("giving up: history saves keep failing: %w", err)
+				}
+				continue
+			}
+			fails = 0
 		case <-ctx.Done():
 			return nil
 		}
 	}
 }
 
-// saveChange saves an item from Watch or saveCurrent, unless it is sensitive, blank or our own last pick.
-// Any item clears last, so that only the first report after a pick can be skipped.
-func saveChange(w Writer, last *lastPick, item clipx.Data) error {
-	last.mu.Lock()
-	defer last.mu.Unlock()
-	own := bytes.Equal(item.Bytes, last.text) && time.Since(last.at) < lastPickTTL
-	last.text = nil
-	if own || item.Sensitive || len(bytes.TrimSpace(item.Bytes)) == 0 {
-		return nil
-	}
-	return w.Write(item.Bytes)
-}
-
-// WriteSelection asks the daemon to own the selection and persist the text.
+// WriteSelection asks the daemon to own the selection.
 func WriteSelection(socketPath, text string) error {
 	if err := ipc.Call(socketPath, []byte(text)); err != nil {
 		return fmt.Errorf("failed to write to clipboard: %w", err)

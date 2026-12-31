@@ -16,7 +16,7 @@ For commands, paths and build steps, see [AGENTS.md](AGENTS.md). For user docume
 9. [Config, logs and paths](#9-config-logs-and-paths)
 10. [Design rules](#10-design-rules)
 11. [Limits and timeouts](#11-limits-and-timeouts)
-12. [Known limitations](#12-known-limitations)
+12. [Known limitations and caveats](#12-known-limitations-and-caveats)
 
 ## 1. Overview
 
@@ -55,7 +55,6 @@ flowchart TB
     write -->|"copied text, by socket"| ipc
     daemon -->|"holds the lock"| pid
     ipc -->|"write"| clip
-    ipc --> save
     clip -->|"changes"| watch
     watch --> save
     save --> db
@@ -72,13 +71,13 @@ flowchart TB
 flowchart LR
     app["App copies text"] --> watch["clipx.Watch"]
     watch --> track["TrackClipboard"]
-    track --> check{"Own pick, password<br/>or blank?"}
+    track --> check{"Password<br/>or blank?"}
     check -->|yes| skip["Skip"]
     check -->|no| db[("SQLite")]
 ```
 
 1. `clipx.Watch` reports the new text to `TrackClipboard` (`internal/clipboard`).
-2. `saveChange` skips it if it is Homie's own last pick, marked as a password, or blank.
+2. `TrackClipboard` skips it if it is marked as a password or blank.
 3. `Repository.Write` (`internal/storage`) inserts it. Text that is already stored only gets a new timestamp, which moves it to the top.
 
 ### Picking from history
@@ -94,14 +93,16 @@ sequenceDiagram
     Note over H: the user picks entries
     H->>D: picked text
     D->>C: write
-    D->>DB: save
     D-->>H: OK or error text
+    C->>D: Watch reports the text
+    D->>DB: save
 ```
 
 1. `homie history` checks its flags and calls `daemon.SocketReady`. Without a daemon it fails here, before the window opens.
 2. `finder.ListHistory` shows the entries and returns the picked text. Leaving without a pick ends the command.
 3. `clipboard.WriteSelection` sends the text to the daemon.
-4. `HandleSelection`, in the daemon, writes it to the clipboard, saves it, and remembers it as the last pick (see [Echo suppression](#echo-suppression)).
+4. `HandleSelection`, in the daemon, writes it to the clipboard and answers.
+5. `clipx.Watch` reports the text, and it is saved like any other copy (see [One save path](#one-save-path)).
 
 `homie write` takes the same path from step 3, with text from stdin. The tmux copy-mode binding uses it.
 
@@ -129,7 +130,7 @@ sequenceDiagram
 
 ### Stopping
 
-1. `homie stop` reads the pid from the pidfile and checks that this process really is `homie run`.
+1. `homie stop` reads the pid from the pidfile and checks by its arguments that this process is `homie run`.
 2. It sends `SIGTERM`.
 3. The daemon stops its goroutines, closes the database and releases the pidfile lock.
 4. `homie stop` returns once the lock is free, or fails after 3 s.
@@ -191,7 +192,7 @@ The other ways do not fit:
 - **The log file** also holds messages from other processes and earlier runs.
 - **An exit code** cannot carry the message.
 
-The file stays open and empty for as long as the daemon runs, which costs nothing. Daemon code must therefore **log, and never print to stdout**.
+The file stays open and empty for as long as the daemon runs, which costs one open file. Daemon code must therefore **log, and never print to stdout**.
 
 The daemon's stderr goes to the log file, so crash traces end up there.
 
@@ -225,7 +226,7 @@ The socket `homie.sock` is next to the pidfile. Each connection carries one requ
 | Request | The text to put on the clipboard |
 | Response | Empty for success, otherwise the error text |
 
-- Each connection has its own goroutine and a limit of 5 s, on both sides.
+- Each connection has its own goroutine and a limit of 5 s, on both sides. The limit does not stop a pick that is already being handled.
 - `Listen` replaces a leftover socket file. This is safe because the daemon already holds the pidfile lock, so no other daemon uses that socket.
 - The socket has mode 0600, so only the user can connect.
 - If the command cannot connect, it returns `ErrDaemonUnavailable`, which suggests `homie restart`.
@@ -241,8 +242,8 @@ go-clipx picks one when the daemon starts and keeps it:
 | Session | Backend | Changes are |
 |---|---|---|
 | Wayland with a data-control protocol (KDE, Sway, Hyprland) | Wayland | reported as they happen |
-| Wayland without it (GNOME) | X11, through XWayland | checked every 250 ms |
-| X11 | X11 | checked every 250 ms |
+| Wayland without it (GNOME) | X11, through XWayland | reported as they happen |
+| X11 | X11 | reported as they happen |
 | macOS | NSPasteboard | checked every 250 ms |
 
 `Clipboard` is the interface that the daemon uses, and `OsClipboard` is the real clipboard. Tests use a fake one.
@@ -254,32 +255,29 @@ go-clipx picks one when the daemon starts and keeps it:
 1. **The IPC server**, so that picks work even if the next steps are slow.
 2. **`Watch`**, so that no copy is missed during step 3.
 3. **`saveCurrent`**, which saves the text that was on the clipboard before the daemon started, because `Watch` does not report it. It has 1 s in total and skips the text on any failure.
-4. **`TrackClipboard`**, which saves every change until the daemon stops.
+4. **`TrackClipboard`**, which handles every reported change until the daemon stops.
 
-### Echo suppression
+### One save path
 
-`Watch` reports everything that lands on the clipboard, including Homie's own picks. Without a check, each pick would be saved twice.
+`HandleSelection` does not save. `Watch` also reports Homie's own picks, so `TrackClipboard` saves them like any other copy. Each pick is saved once, and in the order in which the clipboard changed.
 
-`HandleSelection` saves the pick itself and remembers it in `lastPick`. When `Watch` reports the same text within 5 s, `saveChange` skips it.
+The save follows shortly after the command has returned. A pick that is replaced before `Watch` has read it is not saved.
 
-- **Any report clears `lastPick`**, so at most one report is skipped per pick.
-- **After 5 s it no longer counts.** `Watch` may never report the pick, for example when another copy replaces it first. Copying the same text later must then be saved again, so that it moves to the top.
-- **The pick is saved by `HandleSelection`, not by `Watch`**, because `Watch` can miss it.
-- **One lock covers the clipboard write, the save and `lastPick`**, so a report cannot slip in between. The lock is never held while reading the clipboard, because a hanging app would then block every pick.
-
-Example: you copy X, then pick P just before `Watch` reports X. P is saved first. The report of X clears `lastPick` and saves X. Then `Watch` reports P, which is saved again, and P is on top, as it should be.
+On Linux, picking the text that is already on the clipboard saves nothing. It is normally at the top already (see [section 12](#12-known-limitations-and-caveats)).
 
 ### Passwords
 
-Password managers can mark a copy as secret: `x-kde-passwordManagerHint` on Linux, `org.nspasteboard.ConcealedType` or `TransientType` on macOS. Homie does not save marked text. If go-clipx cannot find out whether a copy is marked, it reports it as marked.
+Password managers can mark a copy as secret: `x-kde-passwordManagerHint` on Linux, `org.nspasteboard.ConcealedType` or `TransientType` on macOS. Homie does not save marked text. If this check fails, go-clipx reports the copy as marked. An app that does not list its formats counts as not marked.
 
 `saveCurrent` makes this check itself: it reads the text, asks for the mark, and reads the text again. If the text changed in between, the answer may belong to the other text, so nothing is saved.
 
-A pick from history is always saved, because it was in the history already.
+Text that Homie puts on the clipboard carries no mark, so a pick is saved like normal text.
 
 ### Failed saves
 
-A pick must reach the clipboard even if the database is busy. `HistoryWriter` therefore logs a failed save and reports success. After 5 failures in a row it stops the daemon, because a daemon that cannot save is of no use.
+A failed save is logged and does not stop the daemon. After 5 failures in a row `TrackClipboard` returns an error and the daemon stops, because a daemon that cannot save is of no use. A successful save resets the count. A failed save in `saveCurrent` is only logged and does not count.
+
+Picks do not wait for the database, so they reach the clipboard even if it is busy.
 
 ## 7. Storage
 
@@ -325,9 +323,9 @@ Nothing else may be printed to stdout by `homie history`, because it would end u
 
 ## 9. Config, logs and paths
 
-**Config** is read from `~/.homierc` at the start of every command. The daemon reads it once, so changes to its settings need `homie restart`. Invalid values are replaced by defaults with a warning. All keys are in [docs/homierc.md](docs/homierc.md).
+**Config** is read from `~/.homierc` at the start of every command. The daemon reads it once, so changes to its settings need `homie restart`. Values out of range are replaced by defaults, and the daemon logs a warning. All keys are in [docs/homierc.md](docs/homierc.md).
 
-**Logs** go to one file, shared by the daemon and the commands. The daemon empties it when it is larger than 1 MiB. Every process opens it in append mode, so the others keep writing correctly after that. An error that ends a command goes to both stderr and the log.
+**Logs** go to one file, shared by the daemon and the commands. The daemon empties it at startup and at every cleanup if it is larger than 1 MiB. Every process opens it in append mode, so the others keep writing correctly after that. An error that ends a command goes to both stderr and the log.
 
 **Paths** are listed in [AGENTS.md](AGENTS.md#paths-and-config). The pidfile and socket cannot be configured, because every command must find the same ones.
 
@@ -346,16 +344,15 @@ Check these before changing the code they concern.
 
 **Clipboard and history**
 
-- A pick is saved once, and it is saved even if `Watch` never reports it.
-- The `lastPick` lock is never held while reading the clipboard.
+- Only what `Watch` reports is saved, plus the text present at startup. The pick handler never saves.
 - Text marked as a password, or possibly marked, is not saved.
-- A failed save does not make a pick fail.
+- A slow or failed save does not delay a pick or make it fail.
 - The daemon accepts picks before it starts to watch or read the clipboard, because both can be slow.
 
 **Privacy**
 
 - Clipboard text never appears in logs or errors, nor does anything derived from it, such as hashes or the first characters. Lengths, ids and counts are fine.
-- Files are created with mode 0600 and directories with 0700.
+- Files get mode 0600 and new directories 0700.
 
 **Storage and history window**
 
@@ -376,24 +373,25 @@ Check these before changing the code they concern.
 | Largest text sent to the daemon | 16 MiB | `internal/ipc` |
 | Wait after a failed accept | 100 ms | `internal/ipc` |
 | Saving the text present at startup | 1 s | `internal/clipboard` |
-| Lifetime of `lastPick` | 5 s | `internal/clipboard` |
 | Failed saves in a row before the daemon stops | 5 | `internal/clipboard` |
 | Wait for a locked database | 3 s | `internal/storage` |
 | Database connections per process | 2, renewed after 5 min | `internal/storage` |
 | Log size before it is emptied | 1 MiB | `cmd` |
-| Check for changes on X11 and macOS | 250 ms | go-clipx |
+| Check for changes on macOS, and on X servers without the XFIXES extension | 250 ms | go-clipx |
 | Reading a copy on X11 and Wayland | 2 s without data, 10 s in total | go-clipx |
 | Password check on X11 | 3 tries of 1 s | go-clipx |
-| Reconnecting to Wayland | about 1 s | go-clipx |
-| Paste that makes no progress on X11 and Wayland | 5 s | go-clipx |
+| Reconnecting to the X server or Wayland | about 1 s | go-clipx |
+| Paste that makes no progress, on Wayland only after the text was replaced | 5 s | go-clipx |
 
-## 12. Known limitations
+## 12. Known limitations and caveats
 
 - **Only text is saved**, not images or files. The primary selection (select and middle-click) is not watched.
-- **Very quick copies can be missed.** On X11, GNOME and macOS, a copy that is replaced within 250 ms may not be seen.
-- **Passwords without a mark are saved** like any other text.
-- **On Linux, text picked from Homie leaves the clipboard when the daemon stops**, unless another clipboard manager keeps it.
+- **Very quick copies can be missed.** On macOS, a copy that is replaced within 250 ms may not be seen. On Linux, this happens if it is replaced before Homie has read it.
+- **Passwords without a mark are saved** like any other text. On X11 and GNOME, a marked password can lose its mark when its app quits, because another program may take over the text without it.
+- **On Linux, text picked from Homie can no longer be pasted after the daemon stops**, unless another clipboard manager has kept a copy. (This is normal on Linux, where copied text stays in the program that copied it.) The text is still in the history.
 - **Text that is on the clipboard before the daemon starts is not saved** if its app needs more than 1 s to hand it over.
-- **A pick can be reported as failed although it worked**, if the database is locked or the clipboard is slow for more than 5 s.
+- **A pick or `homie write` text that is replaced almost at once may not be saved.** It is saved only when `Watch` has read it. See [One save path](#one-save-path).
+- **On Linux, text that is the same as the last one `Watch` saw is not saved again.** After `homie clear` or a failed save, it is missing from the history until something else has been copied and the text is then copied again.
+- **A pick can be reported as failed although it worked**, if the clipboard is slow for more than 5 s.
 - **`homie start` does nothing if the daemon runs but its socket is gone.** `homie status` shows this, and `homie restart` fixes it.
 - **The daemon stays with the display it started on.** If it outlives the desktop session, run `homie restart` in the new one.

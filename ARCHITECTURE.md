@@ -174,7 +174,7 @@ Where new code goes:
 4. Ignore `SIGHUP`, so that closing a terminal or tmux does not stop the daemon. `SIGINT` and `SIGTERM` stop it.
 5. `clipx.Init`: choose the clipboard backend and check that it works.
 6. Listen on the socket.
-7. Start history cleanup in the background. It runs now and then every `cleanup_interval` hours.
+7. Start history cleanup in the background. It runs now and then every `cleanup_interval` hours, or only now if that is 0.
 8. `clipboard.RunDaemon`: accept picks, watch the clipboard, save what is already on it.
 
 ### How `homie start` learns the result
@@ -242,7 +242,7 @@ go-clipx picks one when the daemon starts and keeps it:
 | Session | Backend | Changes are |
 |---|---|---|
 | Wayland with a data-control protocol (KDE, Sway, Hyprland) | Wayland | reported as they happen |
-| Wayland without it (GNOME) | X11, through XWayland | reported as they happen |
+| Wayland without it (some GNOME versions) | X11, through XWayland | reported as they happen |
 | X11 | X11 | reported as they happen |
 | macOS | NSPasteboard | checked every 250 ms |
 
@@ -308,9 +308,9 @@ The daemon creates the schema, and so does `homie clear`, the only command that 
 `finder.ListHistory` loads the first page (`limit` entries) and opens the go-fzfx window. It loads more when:
 
 - a search finds fewer than `min_search_matches` entries, or
-- the user keeps scrolling at the end of the list.
+- the user keeps scrolling at the end of the list while the search field is empty.
 
-One goroutine loads the pages and adds them to the list while the window is open. A read/write lock protects the list, because go-fzfx reads it at the same time. While a search is still loading pages, the preview stays empty, so that weak first matches do not flash by. `ListHistory` waits for the goroutine before it returns, so the caller can close the database safely.
+One goroutine loads the pages and adds them to the list while the window is open. A read/write lock protects the list, because go-fzfx reads it at the same time. While a search is still loading pages, the preview stays empty, so that weak first matches do not flash by. `ListHistory` waits for the goroutine before it returns, so the caller can close the database safely. To stop it, `ListHistory` closes the channel on which the go-fzfx callbacks ask for more pages. A callback after that would crash Homie, so this relies on go-fzfx calling none after the window has closed.
 
 Several picked entries are joined with spaces.
 
@@ -387,6 +387,7 @@ Check these before changing the code they concern.
 
 - **Only text is saved**, not images or files. The primary selection (select and middle-click) is not watched.
 - **Very quick copies can be missed.** On macOS, a copy that is replaced within 250 ms may not be seen. On Linux, this happens if it is replaced before Homie has read it.
+- **A search may not show older matches.** It looks only through the pages loaded so far, and loads more only while it finds fewer than `min_search_matches` entries (default 1).
 - **Passwords without a mark are saved** like any other text. On X11 and GNOME, a marked password can lose its mark when its app quits, because another program may take over the text without it.
 - **On Linux, text picked from Homie can no longer be pasted after the daemon stops**, unless another clipboard manager has kept a copy. (This is normal on Linux, where copied text stays in the program that copied it.) The text is still in the history.
 - **Text that is on the clipboard before the daemon starts is not saved** if its app needs more than 1 s to hand it over.
